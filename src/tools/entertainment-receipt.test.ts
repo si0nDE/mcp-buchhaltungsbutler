@@ -496,7 +496,11 @@ describe("item 4: present mode with a non-business entertainment_type", () => {
   });
 
   it("business: keeps the reclass hint", async () => {
-    const result = await generateReceipt.handler({ ...baseArgs, entertainment_type: "business" } as never);
+    const result = await generateReceipt.handler({
+      ...baseArgs,
+      entertainment_type: "business",
+      participants: [{ name: "Anna Beispiel", relation: "shareholder_manager" }, { name: "Max Mustermann", relation: "external" }],
+    } as never);
     const data = result.structuredContent!.data as Data;
     expect(data.booking_hint).toMatchObject({ invoice_net_total: "75.00", reclass_amount: "22.50" });
   });
@@ -546,12 +550,23 @@ describe("Teilnehmer: Selbstzahler und Gastgeber allein", () => {
     expect(result.structuredContent!.data).toHaveProperty("pdf_base64");
   });
 
-  it("does not reject when not every participant has a relation (cannot prove no guest)", async () => {
-    const result = await generateReceipt.handler({
-      ...baseArgs,
-      entertainment_type: "business",
-      participants: [{ name: "Anna Beispiel", relation: "shareholder_manager" }, { name: "Max Mustermann" }],
-    } as never);
+  it("requires a relation for EVERY participant with business and business_mixed (an omitted relation must not bypass the check)", async () => {
+    for (const type of ["business", "business_mixed"]) {
+      await expect(
+        generateReceipt.handler({
+          ...baseArgs,
+          entertainment_type: type,
+          participants: [{ name: "Anna Beispiel", relation: "shareholder_manager" }, { name: "Max Mustermann" }],
+        } as never)
+      ).rejects.toThrow(/Beziehung angeben.*Max Mustermann/);
+    }
+    await expect(
+      generateReceipt.handler({ ...baseArgs, entertainment_type: "business", participants: [{ name: "Anna Beispiel" }] } as never)
+    ).rejects.toThrow(/Beziehung angeben/);
+  });
+
+  it("does not demand relations for other types or when no type is given", async () => {
+    const result = await generateReceipt.handler({ ...baseArgs, entertainment_type: "internal_employees" } as never);
     expect(result.structuredContent!.data).toHaveProperty("pdf_base64");
   });
 

@@ -4,7 +4,7 @@ import { receiptDisplayRef } from "../formatting/display-ref.js";
 import { trimList } from "../formatting/trim.js";
 import { assertDeliveryDate, DATE_DELIVERY_GUIDE } from "./bhb-systematik.js";
 import { extractDateCandidates } from "./bewirtung-plausibility.js";
-import { fetchRemoteFile, type RemoteFileDeps } from "./remote-file.js";
+import { downloadFile, type RemoteFileDeps } from "./remote-file.js";
 import { countPdfPages, extractReceiptText } from "./receipt-text-extraction.js";
 import { defineTool, OBJECT_OUTPUT_SHAPE, ok, type CallToolResult, type ToolDef } from "./types.js";
 
@@ -403,7 +403,7 @@ export function createReceiptsTools(client: BBClient, remote: RemoteFileDeps = {
       .optional()
       .describe(
         "https link of the file (e.g. a SharePoint/OneDrive share link with direct download): the connector downloads it server-side " +
-          "(https only, no internal addresses, max 15 MB) and uploads it, so no base64 passes through the model. Give exactly one of file or file_url."
+          "(https only, only hosts from get_policy download_hosts, no internal addresses, max 15 MB) and uploads it, so no base64 passes through the model. Give exactly one of file or file_url."
       ),
     type: RECEIPT_TYPE,
     file_name: z.string().optional(),
@@ -452,7 +452,7 @@ export function createReceiptsTools(client: BBClient, remote: RemoteFileDeps = {
       if ((rest.file === undefined) === (file_url === undefined)) {
         throw new Error("upload_receipt braucht genau eines von file (Base64) oder file_url (https-Link). Es wurde nichts hochgeladen.");
       }
-      const file = file_url !== undefined ? Buffer.from((await fetchRemoteFile(file_url, remote)).bytes).toString("base64") : rest.file;
+      const file = file_url !== undefined ? Buffer.from((await downloadFile(file_url, remote, false)).bytes).toString("base64") : rest.file;
       const result = await client.call("receiptsUpload", { ...rest, file });
       return ok(result);
     },

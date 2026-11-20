@@ -146,11 +146,23 @@ export function consistencyWarnings(
   return warnings;
 }
 
-// Hard stop for the generators (the booking guard keeps the softer warning above): a "business" entertainment with
-// only the host side at the table is no Bewirtung. Only fires when every participant has a known relation.
-export function assertExternalGuest(type: EntertainmentType | undefined, relations: readonly ParticipantRelation[] | undefined): void {
+// Hard stop for the generators (the booking guard keeps the softer warning above). For business and business_mixed EVERY participant
+// needs a relation, otherwise "only the host side at the table" cannot be excluded (an omitted relation would bypass the check).
+export function assertExternalGuest(
+  type: EntertainmentType | undefined,
+  participants: ReadonlyArray<{ name: string; relation?: ParticipantRelation }>
+): void {
   if (type !== "business" && type !== "business_mixed") return;
-  if (relations === undefined || relations.length === 0 || relations.some(isExternalLike)) return;
+  const without = participants.filter((p) => p.relation === undefined).map((p) => p.name);
+  if (without.length > 0) {
+    throw new Error(
+      `Beziehung angeben: bei entertainment_type ${type} braucht jeder Teilnehmer eine relation (external | employee | shareholder_manager | shareholder | freelancer), ` +
+        `sonst lässt sich nicht prüfen, ob ein externer Gast bewirtet wurde. Es fehlt bei: ${without.join(", ")}. ` +
+        "Beim Nutzer erfragen; wer selbst gezahlt hat, gehört nicht in participants, sondern in other_attendees_self_paid. " +
+        "Es wurde nichts erzeugt oder hochgeladen."
+    );
+  }
+  if (participants.length === 0 || participants.some((p) => isExternalLike(p.relation!))) return;
   throw new Error(
     "Keine Bewirtung: Nur die Gastgeberseite verzehrt (kein Teilnehmer mit relation external, shareholder oder freelancer). " +
       "Bei Kapitalgesellschaften sind das Reisekosten (Verpflegungspauschale) bzw. Arbeitslohn zu prüfen, beim Einzelunternehmer nur die " +

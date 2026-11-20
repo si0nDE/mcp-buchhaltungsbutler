@@ -162,6 +162,7 @@ describe("audit_vat_period with read_receipt_text and a house rule", () => {
       vat_policy: { foreign_supplier_domestic_vat_no_rc_hint: "as_invoiced" },
       tax_profile: { kleinunternehmer: null, debitoren_kreditoren: null },
       receipt_intake: { email: null, allowed_senders: [] },
+      download_hosts: [],
       history: [],
     }));
     const res = JSON.parse(

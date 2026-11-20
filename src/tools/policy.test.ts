@@ -151,3 +151,23 @@ describe("receipt_intake (E-Mail-Eingang für Belege)", () => {
     }
   });
 });
+
+describe("download_hosts (Hosts für Downloads per Link)", () => {
+  it("is empty by default (downloads off) and can be set via set_policy", async () => {
+    const { mkdtemp } = await import("node:fs/promises");
+    const dir = await mkdtemp(join(tmpdir(), "bhb-policy-"));
+    process.env.BHB_POLICY_FILE = join(dir, "policy.json");
+    try {
+      const [getPolicy, setPolicy] = createPolicyTools();
+      const before = (await getPolicy.handler({})).structuredContent!.data as Record<string, any>;
+      expect(before.download_hosts).toEqual([]);
+      expect(before.download_hosts_meaning).toContain("sind aus");
+      await setPolicy.handler({ download_hosts: ["*.sharepoint.com"], reason: "GF hat die Hosts festgelegt", confirm: true } as never);
+      const after = (await getPolicy.handler({})).structuredContent!.data as Record<string, any>;
+      expect(after.download_hosts).toEqual(["*.sharepoint.com"]);
+      expect(after.download_hosts_meaning).toContain("*.sharepoint.com");
+    } finally {
+      delete process.env.BHB_POLICY_FILE;
+    }
+  });
+});

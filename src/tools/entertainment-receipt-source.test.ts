@@ -318,6 +318,10 @@ describe("generate_and_upload_entertainment_receipt without an invoice, with sou
   const noInvoice = {
     original_invoice_status: "missing_requested",
     entertainment_type: "business",
+    participants: [
+      { name: "Max Mustermann", relation: "shareholder_manager" },
+      { name: "Erika Beispiel", relation: "external" },
+    ],
     missing_invoice_treatment: "practice_70_30_no_vat",
     gross_amount: 44,
     payment_evidence: { description: "Kartenzahlung Beispielbank vom 14.03.2026" },

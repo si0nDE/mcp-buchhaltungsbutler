@@ -23,6 +23,9 @@ export interface Policy {
   tax_profile: { kleinunternehmer: boolean | null; debitoren_kreditoren: DebitorenKreditoren | null };
   // E-Mail-Eingang für Belege: Adresse der Firma und die Absenderkonten, von denen aus gesendet werden darf. Nie die BHB-Adresse direkt.
   receipt_intake: { email: string | null; allowed_senders: string[] };
+  // Hosts, von denen der Konnektor Belegdateien per Link laden darf (bill_urls, file_url): "host" oder "*.domain" für Subdomains.
+  // Leer = Downloads per Link sind aus.
+  download_hosts: string[];
   history: Array<{ at: string; change: Record<string, unknown>; reason: string }>;
 }
 
@@ -30,6 +33,7 @@ export const DEFAULT_POLICY: Policy = {
   vat_policy: { foreign_supplier_domestic_vat_no_rc_hint: "ask" },
   tax_profile: { kleinunternehmer: null, debitoren_kreditoren: null },
   receipt_intake: { email: null, allowed_senders: [] },
+  download_hosts: [],
   history: [],
 };
 
@@ -70,10 +74,15 @@ export async function loadPolicy(path = policyFilePath()): Promise<Policy> {
       throw new Error(`Policy-Datei ${path}: receipt_intake braucht email (Text oder null) und allowed_senders (Liste von Texten).`);
     }
   }
+  const hosts = parsed.download_hosts;
+  if (hosts !== undefined && !(Array.isArray(hosts) && hosts.every((h) => typeof h === "string"))) {
+    throw new Error(`Policy-Datei ${path}: download_hosts muss eine Liste von Texten sein.`);
+  }
   return {
     vat_policy: { foreign_supplier_domestic_vat_no_rc_hint: rule ?? "ask" },
     tax_profile: { kleinunternehmer: ku ?? null, debitoren_kreditoren: dk ?? null },
     receipt_intake: { email: intake?.email ?? null, allowed_senders: intake?.allowed_senders ?? [] },
+    download_hosts: hosts ?? [],
     history: Array.isArray(parsed.history) ? parsed.history : [],
   };
 }
@@ -98,6 +107,11 @@ const intakeText = (intake: Policy["receipt_intake"]) =>
       (intake.allowed_senders.length > 0 ? ` aus: ${intake.allowed_senders.join(", ")}` : " (allowed_senders ist leer: den Nutzer nach dem Absenderkonto fragen)") +
       " und erst nach Bestätigung von Empfänger, Absender, Betreff und Anhang."
     : "Nicht festgelegt: Eingangsadresse und Absenderkonten beim Nutzer erfragen und mit set_policy festlegen, bevor ein Beleg per Mail verschickt wird.";
+
+const hostsText = (hosts: string[]) =>
+  hosts.length > 0
+    ? `Belegdateien dürfen per Link nur von diesen Hosts geladen werden: ${hosts.join(", ")} (bill_urls, file_url; Weiterleitungen werden je Schritt geprüft).`
+    : "Leer: Downloads per Link (bill_urls, file_url) sind aus. Den Nutzer fragen, von welchen Hosts Belege kommen (z. B. *.sharepoint.com), und mit set_policy festlegen.";
 
 const RULE_TEXT: Record<ForeignSupplierRule, string> = {
   ask: "Jeder Fall wird als Entscheidung gemeldet.",
@@ -128,6 +142,8 @@ export function createPolicyTools(): [ToolDef, ToolDef] {
         debitoren_kreditoren_meaning: dkText(policy.tax_profile.debitoren_kreditoren),
         receipt_intake: { ...policy.receipt_intake, forward_only: true },
         receipt_intake_meaning: intakeText(policy.receipt_intake),
+        download_hosts: policy.download_hosts,
+        download_hosts_meaning: hostsText(policy.download_hosts),
         allowed_values: {
           foreign_supplier_domestic_vat_no_rc_hint: FOREIGN_SUPPLIER_RULES,
           kleinunternehmer: [true, false, null],
@@ -167,6 +183,13 @@ export function createPolicyTools(): [ToolDef, ToolDef] {
         .array(z.string().email())
         .optional()
         .describe("Absenderkonten, von denen aus Belege an die Eingangsadresse gesendet werden dürfen. Ersetzt die bisherige Liste."),
+      download_hosts: z
+        .array(z.string().min(3))
+        .optional()
+        .describe(
+          'Hosts, von denen Belegdateien per Link geladen werden dürfen ("example.com" genau, "*.example.com" alle Subdomains, nicht die Hauptdomain). ' +
+            "Ersetzt die bisherige Liste, leer = aus. Nur nach Entscheidung des Nutzers; Weiterleitungsziele (z. B. bei OneDrive-Kurzlinks) müssen ebenfalls enthalten sein."
+        ),
       reason: z.string().min(5).describe("Who decided what and why, e.g. 'GF 11.10.2026: wie ausgewiesen buchen, Differenz ca. 12 € je Quartal'."),
       confirm: z.boolean().describe("Must be true: the user confirmed the change."),
     },
@@ -177,10 +200,11 @@ export function createPolicyTools(): [ToolDef, ToolDef] {
         args.kleinunternehmer === undefined &&
         args.debitoren_kreditoren === undefined &&
         args.receipt_intake_email === undefined &&
-        args.receipt_intake_allowed_senders === undefined
+        args.receipt_intake_allowed_senders === undefined &&
+        args.download_hosts === undefined
       ) {
         throw new Error(
-          "set_policy braucht mindestens einen Wert: foreign_supplier_domestic_vat_no_rc_hint, kleinunternehmer, debitoren_kreditoren, receipt_intake_email oder receipt_intake_allowed_senders."
+          "set_policy braucht mindestens einen Wert: foreign_supplier_domestic_vat_no_rc_hint, kleinunternehmer, debitoren_kreditoren, receipt_intake_email, receipt_intake_allowed_senders oder download_hosts."
         );
       }
       const path = policyFilePath();
@@ -202,10 +226,13 @@ export function createPolicyTools(): [ToolDef, ToolDef] {
       if (args.receipt_intake_allowed_senders !== undefined) {
         change.receipt_intake_allowed_senders = { from: before.receipt_intake.allowed_senders, to: intake.allowed_senders };
       }
+      const downloadHosts = args.download_hosts ?? before.download_hosts;
+      if (args.download_hosts !== undefined) change.download_hosts = { from: before.download_hosts, to: downloadHosts };
       const next: Policy = {
         vat_policy: { foreign_supplier_domestic_vat_no_rc_hint: rule },
         tax_profile: { kleinunternehmer: ku, debitoren_kreditoren: dk },
         receipt_intake: intake,
+        download_hosts: downloadHosts,
         history: [...before.history, { at: new Date().toISOString(), change, reason: args.reason }],
       };
       await mkdir(dirname(path), { recursive: true });
@@ -221,6 +248,8 @@ export function createPolicyTools(): [ToolDef, ToolDef] {
         debitoren_kreditoren_meaning: dkText(dk),
         receipt_intake: { ...intake, forward_only: true },
         receipt_intake_meaning: intakeText(intake),
+        download_hosts: downloadHosts,
+        download_hosts_meaning: hostsText(downloadHosts),
       });
     },
   });

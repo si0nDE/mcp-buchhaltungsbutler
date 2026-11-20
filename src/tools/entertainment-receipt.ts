@@ -25,7 +25,7 @@ import {
   type PlannedAdditionalItems,
   planAdditionalItems,
 } from "./entertainment-additional-items.js";
-import { fetchRemoteFile, type RemoteFileDeps } from "./remote-file.js";
+import { downloadFile, type RemoteFileDeps } from "./remote-file.js";
 import { assertGeneratorType, planMissingInvoice, type MissingInvoicePlan } from "./entertainment-missing-invoice.js";
 import {
   ENTERTAINMENT_TYPES,
@@ -202,8 +202,7 @@ function planCover(args: CoverArgs, opts: { requireCounterparty: boolean }): Pla
   const kleinunternehmer = args.kleinunternehmer ?? false;
   const relations = args.participants.map((p) => p.relation).filter((r): r is ParticipantRelation => r !== undefined);
   const knownRelations = relations.length > 0 ? relations : undefined;
-  // Only when every participant carries a relation: a partial list cannot prove "no external guest".
-  assertExternalGuest(args.entertainment_type, relations.length === args.participants.length ? knownRelations : undefined);
+  assertExternalGuest(args.entertainment_type, args.participants);
   const status = args.original_invoice_status ?? "present";
   const payroll = payrollNotes(knownRelations, args.on_business_trip);
   const baseFields = {
@@ -736,7 +735,7 @@ const uploadShape = {
     .optional()
     .describe(
       "Original NICHT in BuchhaltungsButler: https-Link(s) der Datei (z. B. SharePoint-/OneDrive-Freigabelink mit Direktdownload), in " +
-        "Seitenreihenfolge. Der Konnektor lädt sie serverseitig (nur https, keine internen Adressen, max. 15 MB, PDF/PNG/JPEG), führt mehrere " +
+        "Seitenreihenfolge. Der Konnektor lädt sie serverseitig (nur https, nur Hosts aus der Hausregel download_hosts, keine internen Adressen, max. 15 MB, PDF/PNG/JPEG), führt mehrere " +
         "Teile zu einem Original zusammen und arbeitet wie mit bill_file - ohne Base64 durch das Modell. Nicht kombinierbar mit bill_file, " +
         "source_receipt_id(s)_by_customer oder link_to_receipt_id_by_customer."
     ),
@@ -1167,7 +1166,7 @@ export function createEntertainmentReceiptTools(
       );
     }
     const files = [];
-    for (const url of args.bill_urls) files.push(await fetchRemoteFile(url, { classify: true, ...remote }));
+    for (const url of args.bill_urls) files.push(await downloadFile(url, remote, true));
     const only = files[0];
     const bytes = files.length === 1 ? only.bytes : await mergeOriginals(files.map((f) => ({ bytes: f.bytes, kind: f.kind! })));
     const kind = files.length === 1 ? only.kind! : "pdf";

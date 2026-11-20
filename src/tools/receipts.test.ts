@@ -511,8 +511,15 @@ describe("upload_receipt: file_url", () => {
 
   it("downloads the link server-side and uploads the file as base64", async () => {
     const client = mockClient({ success: true });
-    const fetchMock = vi.fn(async () => new Response(new Blob([pdf as BlobPart])));
-    const upload = createReceiptsTools(client, { fetch: fetchMock as never, lookup: publicLookup }).find((t) => t.name === "upload_receipt")!;
+    const fetchMock = vi.fn(async () => ({
+      status: 200,
+      headers: {},
+      body: (async function* () {
+        yield pdf;
+      })(),
+      destroy: () => {},
+    }));
+    const upload = createReceiptsTools(client, { get: fetchMock as never, lookup: publicLookup, allowedHosts: async () => ["beispiel.example"] }).find((t) => t.name === "upload_receipt")!;
     await upload.handler({ file_url: "https://beispiel.example/beleg.pdf", type: "invoice inbound" } as never);
     expect(client.call).toHaveBeenCalledWith(
       "receiptsUpload",

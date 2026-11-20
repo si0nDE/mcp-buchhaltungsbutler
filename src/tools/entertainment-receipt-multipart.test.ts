@@ -105,8 +105,15 @@ describe("bill_urls: Original per Link, serverseitig geladen", () => {
       if (key === "receiptsUpload") return { success: true, id_by_customer: "3000", filename: "receipt3000" };
       throw new Error(`unexpected call ${key}`);
     });
-    const fetchMock = vi.fn(async (url: URL | string) => new Response(new Blob([files[String(url)] as BlobPart])));
-    const [, tool] = createEntertainmentReceiptTools({ call } as unknown as BBClient, undefined, { fetch: fetchMock as never, lookup: publicLookup });
+    const fetchMock = vi.fn(async (url: URL) => ({
+      status: 200,
+      headers: {},
+      body: (async function* () {
+        yield files[url.toString()];
+      })(),
+      destroy: () => {},
+    }));
+    const [, tool] = createEntertainmentReceiptTools({ call } as unknown as BBClient, undefined, { get: fetchMock as never, lookup: publicLookup, allowedHosts: async () => ["beispiel.example"] });
     return { tool, calls, fetchMock };
   }
 
@@ -132,8 +139,8 @@ describe("bill_urls: Original per Link, serverseitig geladen", () => {
   it("refuses an internal link and combines no other original path with bill_urls", async () => {
     const { tool, calls } = await setupUrl({});
     await expect(
-      tool.handler({ ...args, counterparty: "X", bill_urls: ["https://169.254.169.254/latest"] } as never)
-    ).rejects.toThrow(/internes oder privates Netz/);
+      tool.handler({ ...args, counterparty: "X", bill_urls: ["https://intern.example/latest"] } as never)
+    ).rejects.toThrow(/steht nicht in der Hausregel download_hosts/);
     await expect(
       tool.handler({ ...args, counterparty: "X", bill_urls: ["https://beispiel.example/a.pdf"], source_receipt_id_by_customer: 1 } as never)
     ).rejects.toThrow(/schließt .* aus/);

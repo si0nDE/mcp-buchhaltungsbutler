@@ -172,6 +172,7 @@ describe("create_invoice: Kleinunternehmer laut Hausregel (§ 19 UStG)", () => {
     vat_policy: { foreign_supplier_domestic_vat_no_rc_hint: "ask" as const },
     tax_profile: { kleinunternehmer, debitoren_kreditoren: null },
     receipt_intake: { email: null, allowed_senders: [] },
+    download_hosts: [],
     history: [],
   });
   const base = { type: "invoice" as const, show_prices_type: "net" as const, company_name: "Muster GmbH", date: "2026-11-09", draft: false };
