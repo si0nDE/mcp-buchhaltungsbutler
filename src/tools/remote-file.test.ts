@@ -9,7 +9,7 @@ function response(body: Uint8Array | null, init: { status?: number; headers?: Re
 }
 
 describe("isBlockedAddress", () => {
-  it.each(["127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "0.0.0.0", "100.64.0.1", "::1", "fd00::1", "fe80::1", "::ffff:10.0.0.1"])(
+  it.each(["127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "0.0.0.0", "100.64.0.1", "::1", "fd00::1", "fe80::1", "::ffff:10.0.0.1", "::ffff:a00:1", "::ffff:7f00:1", "::ffff:a9fe:a9fe", "64:ff9b::a00:1", "::a00:1", "0:0:0:0:0:ffff:c0a8:101"])(
     "blocks %s",
     (address) => expect(isBlockedAddress(address)).toBe(true)
   );
@@ -17,6 +17,12 @@ describe("isBlockedAddress", () => {
 });
 
 describe("fetchRemoteFile", () => {
+  it("blocks the URL-normalised IPv4-mapped form as an IP literal host", async () => {
+    const fetchMock = vi.fn();
+    await expect(fetchRemoteFile("https://[::ffff:10.0.0.1]/a.pdf", { fetch: fetchMock, lookup: publicLookup })).rejects.toThrow(/internes oder privates Netz/);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("downloads and classifies a public https file", async () => {
     const fetchMock = vi.fn().mockResolvedValue(response(pdfBytes));
     const file = await fetchRemoteFile("https://beispiel.example/beleg.pdf", { classify: true, fetch: fetchMock, lookup: publicLookup });

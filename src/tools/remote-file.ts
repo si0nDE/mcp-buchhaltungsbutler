@@ -3,7 +3,7 @@
 // link-local targets (checked on every redirect hop), a size cap while streaming and a timeout. Residual risk: DNS rebinding between
 // the address check and the connection cannot be excluded with the platform fetch.
 import { lookup } from "node:dns/promises";
-import { isIP } from "node:net";
+import net from "node:net";
 import { classifyOriginal, MAX_ORIGINAL_BYTES, type OriginalKind } from "./entertainment-receipt-append.js";
 
 const MAX_REDIRECTS = 3;
@@ -17,31 +17,44 @@ export interface RemoteFileDeps {
   lookup?: LookupFn;
 }
 
-function isPrivateIPv4(address: string): boolean {
-  const [a, b] = address.split(".").map(Number);
-  return (
-    a === 0 ||
-    a === 10 ||
-    a === 127 ||
-    (a === 100 && b >= 64 && b <= 127) || // carrier-grade NAT
-    (a === 169 && b === 254) || // link-local, cloud metadata
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168) ||
-    (a === 192 && b === 0) ||
-    a >= 224 // multicast, reserved
-  );
+// Blocked ranges, checked with net.BlockList so every notation of an address (also the hex form of IPv4-mapped IPv6 that the URL
+// parser produces, e.g. ::ffff:a00:1) is compared as bytes. IPv4-mapped IPv6 is matched against the IPv4 ranges by BlockList itself
+// (a ::ffff:0:0/96 entry would block every IPv4 address).
+const blocked = new net.BlockList();
+for (const [net4, prefix] of [
+  ["0.0.0.0", 8],
+  ["10.0.0.0", 8],
+  ["100.64.0.0", 10],
+  ["127.0.0.0", 8],
+  ["169.254.0.0", 16],
+  ["172.16.0.0", 12],
+  ["192.0.0.0", 24],
+  ["192.168.0.0", 16],
+  ["198.18.0.0", 15],
+  ["224.0.0.0", 4],
+  ["240.0.0.0", 4],
+] as const) {
+  blocked.addSubnet(net4, prefix, "ipv4");
+}
+for (const [net6, prefix] of [
+  ["::", 128],
+  ["::1", 128],
+  ["::", 96], // IPv4-compatible
+  ["64:ff9b::", 96], // NAT64
+  ["64:ff9b:1::", 48],
+  ["100::", 64],
+  ["fc00::", 7],
+  ["fe80::", 10],
+  ["ff00::", 8],
+  ["2001:db8::", 32],
+] as const) {
+  blocked.addSubnet(net6, prefix, "ipv6");
 }
 
 export function isBlockedAddress(address: string): boolean {
-  const version = isIP(address);
-  if (version === 4) return isPrivateIPv4(address);
-  if (version === 6) {
-    const lower = address.toLowerCase();
-    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(lower);
-    if (mapped) return isPrivateIPv4(mapped[1]);
-    return lower === "::" || lower === "::1" || lower.startsWith("fe8") || lower.startsWith("fe9") || lower.startsWith("fea") || lower.startsWith("feb") || /^f[cd]/.test(lower);
-  }
-  return true; // not an IP at all: never reached for resolved addresses
+  const version = net.isIP(address);
+  if (version === 0) return true; // not an IP at all: never allowed
+  return blocked.check(address, version === 6 ? "ipv6" : "ipv4");
 }
 
 async function assertPublicHttps(raw: string, resolve: LookupFn): Promise<URL> {
@@ -58,7 +71,7 @@ async function assertPublicHttps(raw: string, resolve: LookupFn): Promise<URL> {
     throw new Error("Links mit Benutzername/Passwort in der URL werden nicht geladen. Es wurde nichts hochgeladen.");
   }
   const host = url.hostname.replace(/^\[|\]$/g, "");
-  const addresses = isIP(host) ? [{ address: host }] : await resolve(host).catch(() => []);
+  const addresses = net.isIP(host) ? [{ address: host }] : await resolve(host).catch(() => []);
   if (addresses.length === 0) throw new Error(`Host ${host} lässt sich nicht auflösen. Es wurde nichts hochgeladen.`);
   if (addresses.some((a) => isBlockedAddress(a.address))) {
     throw new Error(`Der Host ${host} zeigt auf ein internes oder privates Netz und wird nicht geladen. Es wurde nichts hochgeladen.`);
