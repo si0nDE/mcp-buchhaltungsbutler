@@ -141,6 +141,22 @@ export async function appendCoverToOriginal(
   return { pdfBytes, pagesBefore, pagesAfter: base.getPageCount() };
 }
 
+// Several scan parts of ONE receipt (e.g. upper and lower half of a long till slip) become one PDF, in the given order
+// (= page order). Embedded files of the parts are not carried over: this is only for scans/photos and plain PDFs.
+export async function mergeOriginals(
+  parts: ReadonlyArray<{ bytes: Uint8Array; kind: OriginalKind }>
+): Promise<Uint8Array> {
+  const target = await PDFDocument.create();
+  const noCoverPages = await (await PDFDocument.create()).save();
+  for (const [i, part] of parts.entries()) {
+    // An image becomes one A4 page through the same path as a single original (with a cover of zero pages).
+    const pdfBytes = part.kind === "pdf" ? part.bytes : (await appendCoverToOriginal(part.bytes, part.kind, noCoverPages)).pdfBytes;
+    const source = await loadPdf(pdfBytes, `Teil ${i + 1} des Originals`);
+    for (const page of await target.copyPages(source, source.getPageIndices())) target.addPage(page);
+  }
+  return target.save();
+}
+
 async function pageTexts(bytes: Uint8Array): Promise<string[] | undefined> {
   try {
     const pdf = await getDocumentProxy(new Uint8Array(bytes));

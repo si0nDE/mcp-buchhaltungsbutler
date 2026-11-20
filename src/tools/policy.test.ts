@@ -119,3 +119,35 @@ describe("policy tools", () => {
     expect(set.description).toMatch(/Debitoren und Kreditoren aktivieren/);
   });
 });
+
+describe("receipt_intake (E-Mail-Eingang für Belege)", () => {
+  it("is empty by default and shipped with forward_only in get_policy", async () => {
+    const { mkdtemp } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const dir = await mkdtemp(join(tmpdir(), "bhb-policy-"));
+    process.env.BHB_POLICY_FILE = join(dir, "policy.json");
+    try {
+      const [getPolicy, setPolicy] = createPolicyTools();
+      const before = (await getPolicy.handler({})).structuredContent!.data as Record<string, any>;
+      expect(before.receipt_intake).toEqual({ email: null, allowed_senders: [], forward_only: true });
+      expect(before.receipt_intake_meaning).toContain("Nicht festgelegt");
+
+      await setPolicy.handler({
+        receipt_intake_email: "belege@beispiel-firma.example",
+        receipt_intake_allowed_senders: ["gf@beispiel-firma.example"],
+        reason: "GF hat die Eingangsadresse festgelegt",
+        confirm: true,
+      } as never);
+      const after = (await getPolicy.handler({})).structuredContent!.data as Record<string, any>;
+      expect(after.receipt_intake).toEqual({
+        email: "belege@beispiel-firma.example",
+        allowed_senders: ["gf@beispiel-firma.example"],
+        forward_only: true,
+      });
+      expect(after.receipt_intake_meaning).toContain("explizitem Absenderkonto");
+    } finally {
+      delete process.env.BHB_POLICY_FILE;
+    }
+  });
+});

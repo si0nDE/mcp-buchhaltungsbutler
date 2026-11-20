@@ -522,3 +522,182 @@ describe("item 4: present mode with a non-business entertainment_type", () => {
     expect(data.booking_hint).not.toHaveProperty("reclass_amount");
   });
 });
+
+describe("Teilnehmer: Selbstzahler und Gastgeber allein", () => {
+  it("rejects business with only host-side participants (GmbH-Geschäftsführer allein)", async () => {
+    await expect(
+      generateReceipt.handler({
+        ...baseArgs,
+        entertainment_type: "business",
+        participants: [{ name: "Anna Beispiel", relation: "shareholder_manager" }],
+      } as never)
+    ).rejects.toThrow(/Keine Bewirtung: Nur die Gastgeberseite/);
+  });
+
+  it("accepts business when an external guest is among the participants", async () => {
+    const result = await generateReceipt.handler({
+      ...baseArgs,
+      entertainment_type: "business",
+      participants: [
+        { name: "Anna Beispiel", relation: "shareholder_manager" },
+        { name: "Max Mustermann", relation: "external" },
+      ],
+    } as never);
+    expect(result.structuredContent!.data).toHaveProperty("pdf_base64");
+  });
+
+  it("does not reject when not every participant has a relation (cannot prove no guest)", async () => {
+    const result = await generateReceipt.handler({
+      ...baseArgs,
+      entertainment_type: "business",
+      participants: [{ name: "Anna Beispiel", relation: "shareholder_manager" }, { name: "Max Mustermann" }],
+    } as never);
+    expect(result.structuredContent!.data).toHaveProperty("pdf_base64");
+  });
+
+  it("prints other_attendees_self_paid as its own block", async () => {
+    const { extractReceiptText } = await import("./receipt-text-extraction.js");
+    const result = await generateReceipt.handler({
+      ...baseArgs,
+      other_attendees_self_paid: [{ name: "Erika Muster", company: "Verband e. V." }, { name: "5 weitere Vertreter des Verbands" }],
+    } as never);
+    const data = result.structuredContent!.data as { pdf_base64: string };
+    const text = ((await extractReceiptText(data.pdf_base64)) ?? "").replace(/\s+/g, " ");
+    expect(text).toContain("Weitere Gesprächsteilnehmer (Verzehr nicht Bestandteil dieses Belegs)");
+    expect(text).toContain("Erika Muster");
+    expect(text).toContain("5 weitere Vertreter des Verbands");
+  });
+});
+
+describe("Mehrteiliger Beleg: Bon plus Position ohne Rechnung (held_by_third_party)", () => {
+  const bon = {
+    ...baseArgs,
+    entertainment_type: "business",
+    participants: [
+      { name: "Anna Beispiel", relation: "shareholder_manager" },
+      { name: "Max Mustermann", relation: "external" },
+    ],
+    food_net: 24.11,
+    food_vat: 1.69,
+    drinks_net: 9.83,
+    drinks_vat: 1.87,
+    tip: 0,
+  };
+  const dessert = {
+    description: "1 × Dessert",
+    gross_amount: 10.9,
+    invoice_status: "held_by_third_party",
+    reason: "Separat von einer dritten Person bezahlt; Rechnung liegt bei ihr",
+    price_evidence: "Speisekarte des Restaurants, abgerufen am 18.11.2026",
+    missing_invoice_treatment: "practice_70_30_no_vat",
+  };
+  const textOf = async (data: { pdf_base64: string }) =>
+    (await (await import("./receipt-text-extraction.js")).extractReceiptText(data.pdf_base64)) ?? "";
+
+  it("builds ONE document with combined totals, split per part and a hint that sums to the page", async () => {
+    const result = await generateReceipt.handler({ ...bon, additional_items_without_invoice: [dessert] } as never);
+    const data = result.structuredContent!.data as Record<string, any>;
+    expect(data.gross_total).toBe(48.4);
+    expect(data.vat_total).toBe(3.56);
+    expect(data.deductible).toBe(31.39);
+    expect(data.non_deductible).toBe(13.45);
+    expect(data.booking_hint.invoice_net_total).toBe("44.84");
+    expect(data.booking_hint.reclass_amount).toBe("13.45");
+    expect(data.booking_hint.splits_without_invoice).toEqual([
+      { description: "1 × Dessert", amount: "10.90", vat: "0_none", reclass_share: "3.27" },
+    ]);
+    const doc = await PDFDocument.load(Buffer.from(data.pdf_base64, "base64"));
+    expect(doc.getPageCount()).toBe(2); // Angabenseite + Eigenbeleg-Seite
+    const text = (await textOf(data as never)).replace(/\s+/g, " ");
+    expect(text).toContain("1 × Dessert (ohne Rechnung)");
+    expect(text).toContain("48,40 €");
+    expect(text).toContain("Teil ohne Rechnung");
+    expect(text).toContain("Rechnung liegt bei der Person, die bezahlt hat");
+    expect(text).toContain("Speisekarte des Restaurants");
+  });
+
+  it("prints no risk or case-law wording anywhere in the PDF", async () => {
+    const result = await generateReceipt.handler({ ...bon, additional_items_without_invoice: [dessert] } as never);
+    const data = result.structuredContent!.data as { pdf_base64: string; warnings?: string[] };
+    expect(await textOf(data)).not.toMatch(/BFH|Q42|Dennerlein|Praxisvariante|Praxisauffassung|Anerkennung|Risiko/);
+    expect(data.warnings?.join(" ")).toContain("X R 57/09"); // the risk stays in the tool response
+  });
+
+  it("conservative_100_nondeductible puts the whole extra position on the non-deductible side", async () => {
+    const result = await generateReceipt.handler({
+      ...bon,
+      additional_items_without_invoice: [{ ...dessert, missing_invoice_treatment: "conservative_100_nondeductible" }],
+    } as never);
+    const data = result.structuredContent!.data as Record<string, any>;
+    expect(data.deductible).toBe(23.76);
+    expect(data.non_deductible).toBe(21.08);
+  });
+
+  it("asks for missing_invoice_treatment per position", async () => {
+    await expect(
+      generateReceipt.handler({
+        ...bon,
+        additional_items_without_invoice: [{ ...dessert, missing_invoice_treatment: undefined }],
+      } as never)
+    ).rejects.toThrow(/missing_invoice_treatment/);
+  });
+
+  it("rejects additional items in the mode without invoice", async () => {
+    await expect(
+      generateReceipt.handler({
+        ...baseArgs,
+        original_invoice_status: "lost",
+        food_net: 0,
+        food_vat: 0,
+        drinks_net: 0,
+        drinks_vat: 0,
+        tip: 0,
+        additional_items_without_invoice: [dessert],
+      } as never)
+    ).rejects.toThrow(/additional_items_without_invoice/);
+  });
+});
+
+describe("Lohnsteuer-Hinweis, host_role-Default und Datumsformate", () => {
+  const guest = {
+    ...baseArgs,
+    entertainment_type: "business",
+    participants: [
+      { name: "Anna Beispiel", relation: "shareholder_manager" },
+      { name: "Max Mustermann", relation: "external" },
+    ],
+  };
+  const hintOf = async (extra: object) =>
+    ((await generateReceipt.handler({ ...guest, ...extra } as never)).structuredContent!.data as Record<string, any>).booking_hint;
+
+  it("adds the wage-tax note to the booking hint for a Gesellschafter-GF with an external guest", async () => {
+    const hint = await hintOf({});
+    expect(hint.payroll_notes).toHaveLength(1);
+    expect(hint.payroll_notes[0]).toContain("R 8.1 Abs. 8 Nr. 1 LStR");
+    expect(hint.payroll_notes[0]).toContain("70 %");
+  });
+
+  it("on_business_trip adds the Verpflegungspauschale cut of 11,20 €", async () => {
+    const hint = await hintOf({ on_business_trip: true });
+    expect(hint.payroll_notes).toHaveLength(2);
+    expect(hint.payroll_notes[1]).toContain("11,20 €");
+    expect(hint.payroll_notes[1]).toContain("§ 9 Abs. 4a Satz 8 EStG");
+  });
+
+  it("gives no wage-tax note when only external guests and no employee are involved", async () => {
+    const result = await generateReceipt.handler({ ...baseArgs, entertainment_type: "business", participants: [{ name: "Max Mustermann", relation: "external" }] } as never);
+    expect(JSON.stringify((result.structuredContent!.data as Record<string, any>).booking_hint)).not.toContain("payroll_notes");
+  });
+
+  it("defaults host_role to Geschäftsführer for a shareholder_manager host, on the page", async () => {
+    const result = await generateReceipt.handler({ ...guest } as never);
+    const text = (await (await import("./receipt-text-extraction.js")).extractReceiptText((result.structuredContent!.data as { pdf_base64: string }).pdf_base64)) ?? "";
+    expect(text).toContain("Geschäftsführer");
+  });
+
+  it("both tools accept ISO and German dates", async () => {
+    const iso = await generateReceipt.handler({ ...baseArgs, date: "2026-09-24" } as never);
+    expect(iso.structuredContent!.data).toHaveProperty("pdf_base64");
+    await expect(generateReceipt.handler({ ...baseArgs, date: "24/09/2026" } as never)).rejects.toThrow(/Ungültiges Datum/);
+  });
+});

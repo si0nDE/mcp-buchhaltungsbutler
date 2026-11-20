@@ -150,6 +150,10 @@ Gesellschafter ohne Anstellung gelten als Dritte (Dennerlein Q6), freie Mitarbei
 
 **Vorsteuer ohne Rechnung ist nie zulässig** (§ 15 Abs. 1 Satz 1 Nr. 1 UStG). Bei `original_invoice_status` ≠ `present` lehnen die Buchungs-Tools jeden Vorsteuer-Code (`19_pre`, `7_pre`, `19_pre_app`, `7_pre_app`) auf jedem Konto ab (Codes ohne Vorsteuer wie 19_both_1_no_pre und Reverse-Charge-Fälle sind nicht betroffen). Für nicht geschäftliche Typen (intern, Aufmerksamkeit) greift die Rechnungspflicht des § 4 Abs. 5 Satz 1 Nr. 2 EStG nach R 4.10 Abs. 5 Satz 9 und Abs. 7 Satz 1 EStR nicht (Auffassung der Richtlinien; keine Quelle regelt den Fall ausdrücklich), deshalb gibt es dort nur Warnungen.
 
+## Bon mit Rechnung plus Position ohne Rechnung (Auslage einer dritten Person)
+
+Ein Teil der Bewirtung ist belegt, ein anderer nicht (z. B. ein Dessert, das eine dritte Person bezahlt hat und deren Rechnung bei ihr liegt). Beides gehört in **einen** Beleg: den Bon wie gewohnt angeben, die Position ohne Rechnung in `additional_items_without_invoice` (`invoice_status: held_by_third_party`, `reason`, optional `price_evidence`, `missing_invoice_treatment` je Position vom Nutzer). Die Seite zeigt eine Tabelle mit allen Positionen, die Aufteilung getrennt nach Teil mit und ohne Rechnung (ohne Rechnung keine Vorsteuer) und je Position eine Eigenbeleg-Seite. Beim Buchen: die Positionen der Rechnung mit ihren Vorsteuer-Codes, die Position ohne Rechnung mit `0_none`; `invoice_net_total` und `reclass_amount` aus dem `booking_hint` gelten für die Summe. Wer am Tisch selbst gezahlt hat, steht in `other_attendees_self_paid`, nicht in `participants`. Risiko- und Rechtsprechungshinweise stehen in der Antwort (`warnings`), nie auf dem Beleg.
+
 ## Rechnung nachgereicht – Ablauf
 
 Es gibt dafür kein eigenes Tool. Der Ablauf besteht aus vorhandenen Bausteinen:

@@ -4,6 +4,7 @@ import { receiptDisplayRef } from "../formatting/display-ref.js";
 import { trimList } from "../formatting/trim.js";
 import { assertDeliveryDate, DATE_DELIVERY_GUIDE } from "./bhb-systematik.js";
 import { extractDateCandidates } from "./bewirtung-plausibility.js";
+import { fetchRemoteFile, type RemoteFileDeps } from "./remote-file.js";
 import { countPdfPages, extractReceiptText } from "./receipt-text-extraction.js";
 import { defineTool, OBJECT_OUTPUT_SHAPE, ok, type CallToolResult, type ToolDef } from "./types.js";
 
@@ -89,7 +90,7 @@ function withListWarnings(result: CallToolResult, warnings: string[]): CallToolR
   };
 }
 
-export function createReceiptsTools(client: BBClient): [ToolDef, ToolDef, ToolDef, ToolDef, ToolDef, ToolDef, ToolDef] {
+export function createReceiptsTools(client: BBClient, remote: RemoteFileDeps = {}): [ToolDef, ToolDef, ToolDef, ToolDef, ToolDef, ToolDef, ToolDef] {
   const listShape = {
     list_direction: z
       .enum(["inbound", "outbound", "both"])
@@ -108,6 +109,16 @@ export function createReceiptsTools(client: BBClient): [ToolDef, ToolDef, ToolDe
     due_date: z.string().optional().describe("YYYY-MM-DD, receipts with this due date."),
     date_from: z.string().optional(),
     date_to: z.string().optional(),
+    id_by_customer_from: z
+      .number()
+      .int()
+      .optional()
+      .describe(
+        "Exclusive lower bound on id_by_customer (like list_transactions). The BHB API has no such filter for receipts: it is applied " +
+          "locally after sweeping all pages of the date window, so combine it with date_from/date_to. Use it to find freshly uploaded " +
+          "receipts without date_since_last_modified."
+      ),
+    id_by_customer_to: z.number().int().optional().describe("Exclusive upper bound, see id_by_customer_from."),
     limit: z.number().int().max(500).default(20),
     offset: z.number().int().default(0),
     deleted: z.boolean().optional(),
@@ -123,6 +134,10 @@ export function createReceiptsTools(client: BBClient): [ToolDef, ToolDef, ToolDe
         amount: z.enum(["ASC", "DESC"]).optional(),
         invoicenumber: z.enum(["ASC", "DESC"]).optional(),
         invoicingparty: z.enum(["ASC", "DESC"]).optional(),
+        id_by_customer: z
+          .enum(["ASC", "DESC"])
+          .optional()
+          .describe("Local sort after sweeping all pages (not an API sort): DESC lists the newest uploads first. Cannot be combined with the other keys."),
       })
       .optional()
       .describe('Sort order, e.g. {"date": "ASC"} or {"date": "ASC", "amount": "DESC"}.'),
@@ -134,8 +149,12 @@ export function createReceiptsTools(client: BBClient): [ToolDef, ToolDef, ToolDe
     direction: "inbound" | "outbound",
     args: ListFilters & { counterparty?: string; limit?: number; offset?: number }
   ): Promise<{ rows: Record<string, unknown>[]; truncated: boolean }> {
-    const { counterparty, limit, offset, ...filters } = args;
-    if (counterparty === undefined) {
+    const { counterparty, limit, offset, id_by_customer_from, id_by_customer_to, ...apiFilters } = args;
+    // id_by_customer has no API filter or sort for receipts: both are applied locally on a full sweep.
+    const idSort = apiFilters.order?.id_by_customer;
+    const filters = idSort && apiFilters.order ? { ...apiFilters, order: undefined } : apiFilters;
+    const localId = id_by_customer_from !== undefined || id_by_customer_to !== undefined || idSort !== undefined;
+    if (counterparty === undefined && !localId) {
       const result = await client.call<BBListResult>("receiptsGet", {
         ...filters,
         list_direction: direction,
@@ -144,7 +163,7 @@ export function createReceiptsTools(client: BBClient): [ToolDef, ToolDef, ToolDe
       });
       return { rows: result.data, truncated: false };
     }
-    const needle = counterparty.toLowerCase();
+    const needle = counterparty?.toLowerCase();
     const allRows: Record<string, unknown>[] = [];
     let truncated = false;
     for (let page = 0; page < COUNTERPARTY_SWEEP_MAX_PAGES; page++) {
@@ -158,9 +177,12 @@ export function createReceiptsTools(client: BBClient): [ToolDef, ToolDef, ToolDe
       if (result.data.length < COUNTERPARTY_SWEEP_PAGE_SIZE) break;
       if (page === COUNTERPARTY_SWEEP_MAX_PAGES - 1) truncated = true;
     }
-    const matched = allRows.filter(
-      (r) => typeof r.counterparty === "string" && r.counterparty.toLowerCase().includes(needle)
-    );
+    const idOf = (r: Record<string, unknown>) => Number(r.id_by_customer);
+    const matched = allRows
+      .filter((r) => needle === undefined || (typeof r.counterparty === "string" && r.counterparty.toLowerCase().includes(needle)))
+      .filter((r) => id_by_customer_from === undefined || idOf(r) > id_by_customer_from)
+      .filter((r) => id_by_customer_to === undefined || idOf(r) < id_by_customer_to);
+    if (idSort) matched.sort((a, b) => (idSort === "DESC" ? idOf(b) - idOf(a) : idOf(a) - idOf(b)));
     return { rows: matched.slice(offset ?? 0, (offset ?? 0) + (limit ?? 20)), truncated };
   }
 
@@ -374,7 +396,15 @@ export function createReceiptsTools(client: BBClient): [ToolDef, ToolDef, ToolDe
   });
 
   const uploadShape = {
-    file: z.string(),
+    file: z.string().optional().describe("Base64 of the file. Give exactly one of file or file_url."),
+    file_url: z
+      .string()
+      .url()
+      .optional()
+      .describe(
+        "https link of the file (e.g. a SharePoint/OneDrive share link with direct download): the connector downloads it server-side " +
+          "(https only, no internal addresses, max 15 MB) and uploads it, so no base64 passes through the model. Give exactly one of file or file_url."
+      ),
     type: RECEIPT_TYPE,
     file_name: z.string().optional(),
     account: z.number().int().optional(),
@@ -418,7 +448,12 @@ export function createReceiptsTools(client: BBClient): [ToolDef, ToolDef, ToolDe
     inputSchema: uploadShape,
     async handler(args) {
       assertDeliveryDate(args, "Upload");
-      const result = await client.call("receiptsUpload", args);
+      const { file_url, ...rest } = args;
+      if ((rest.file === undefined) === (file_url === undefined)) {
+        throw new Error("upload_receipt braucht genau eines von file (Base64) oder file_url (https-Link). Es wurde nichts hochgeladen.");
+      }
+      const file = file_url !== undefined ? Buffer.from((await fetchRemoteFile(file_url, remote)).bytes).toString("base64") : rest.file;
+      const result = await client.call("receiptsUpload", { ...rest, file });
       return ok(result);
     },
   });

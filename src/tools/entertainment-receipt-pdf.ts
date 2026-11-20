@@ -68,6 +68,19 @@ export interface MissingInvoicePageData {
   noteLines: string[];
 }
 
+// One position without an invoice that belongs to the same Bewirtung (e.g. paid by a third person): printed as an
+// extra table row and on its own Eigenbeleg page. Facts and calculation only, never risk or case-law remarks.
+export interface AdditionalItemPage {
+  description: string;
+  gross: number;
+  statusText: string;
+  reason: string;
+  priceEvidence?: string;
+  deductible: number;
+  nonDeductible: number;
+  treatmentText: string;
+}
+
 function round2(value: number): number {
   return Math.round(value * 100) / 100;
 }
@@ -199,6 +212,8 @@ export interface EntertainmentReceiptFields {
   location: string;
   occasion: string;
   participants: Participant[];
+  // Further people at the table who paid for themselves: printed in their own block, not part of the Bewirtung.
+  otherAttendeesSelfPaid?: Participant[];
   hostName: string;
   hostRole?: string;
   companyName?: string;
@@ -390,6 +405,10 @@ export async function renderEntertainmentReceiptCover(
     originalSha256?: string;
     confirmedAt?: Date;
     missingInvoice?: MissingInvoicePageData;
+    // Positions without invoice next to the bill (only with an invoice). `amounts` is then the COMBINED total and
+    // invoiceAmounts the part covered by the bill.
+    additionalItems?: AdditionalItemPage[];
+    invoiceAmounts?: ComputedAmounts;
   }
 ): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
@@ -447,7 +466,13 @@ export async function renderEntertainmentReceiptCover(
   };
 
   // Sections 1-4: label left, wrapped value lines right.
-  const participantLines = fields.participants.map(formatParticipantLine);
+  const selfPaid = fields.otherAttendeesSelfPaid ?? [];
+  const participantLines = [
+    ...fields.participants.map(formatParticipantLine),
+    ...(selfPaid.length > 0
+      ? ["Weitere Gesprächsteilnehmer (Verzehr nicht Bestandteil dieses Belegs):", ...selfPaid.map((p) => `– ${formatParticipantLine(p)}`)]
+      : []),
+  ];
   const textSections: Array<{ num: string; label: string; lines: string[] }> = [
     { num: "1", label: "Ort der Bewirtung", lines: formatLocationLines(fields.location, font, 10.5, valueMaxWidth) },
     { num: "2", label: "Tag der Bewirtung", lines: wrapText(fields.date, font, 10.5, valueMaxWidth) },
@@ -483,7 +508,8 @@ export async function renderEntertainmentReceiptCover(
     y -= ROW_PAD;
     rule(y);
   } else {
-    const table = buildAmountTable(fields, amounts, options.kleinunternehmer);
+    const extras = options.additionalItems ?? [];
+    const table = buildAmountTable(fields, options.invoiceAmounts ?? amounts, options.kleinunternehmer);
     const vatX = grossX - 80;
     const netX = vatX - 75;
     y -= ROW_PAD + 8;
@@ -506,10 +532,24 @@ export async function renderEntertainmentReceiptCover(
       y -= 15;
       drawTableRow(row, font);
     }
+    for (const item of extras) {
+      y -= 15;
+      const label = wrapText(`${item.description} (ohne Rechnung)`, font, 10.5, vatX - valueX - 90)[0] ?? item.description;
+      drawTableRow(
+        { label, ...(table.hasVatColumns ? { net: "-", vat: "-" } : {}), gross: formatEuro(item.gross) },
+        font
+      );
+    }
     y -= 7;
     page.drawLine({ start: { x: valueX, y }, end: { x: grossX, y }, thickness: 0.8, color: BLACK });
     y -= 15;
-    drawTableRow(table.total, bold);
+    // With positions without invoice a net total would mix two bases: only the gross total is shown.
+    drawTableRow(
+      extras.length > 0
+        ? { label: "Gesamtbetrag", ...(table.hasVatColumns ? { net: "-", vat: "-" } : {}), gross: formatEuro(amounts.grossTotal) }
+        : table.total,
+      bold
+    );
     if (table.vatNote) {
       y -= 15;
       page.drawText(table.vatNote.label, { x: valueX, y, size: 9.5, font, color: GRAY });
@@ -531,7 +571,23 @@ export async function renderEntertainmentReceiptCover(
   page.drawText(formatEuro(amounts.deductible), { x: MARGIN + 16, y: y - 50, size: 14, font: bold, color: BLACK });
   page.drawText(options.missingInvoice?.nonDeductibleLabel ?? buildNonDeductibleLabel(), { x: secondColX, y: y - 32, size: 9.5, font, color: BLACK });
   page.drawText(formatEuro(amounts.nonDeductible), { x: secondColX, y: y - 50, size: 14, font: bold, color: BLACK });
-  y -= stripHeight + 22;
+  y -= stripHeight + 12;
+  if (options.additionalItems && options.additionalItems.length > 0 && options.invoiceAmounts) {
+    const inv = options.invoiceAmounts;
+    const extraDeductible = round2(amounts.deductible - inv.deductible);
+    const extraNonDeductible = round2(amounts.nonDeductible - inv.nonDeductible);
+    const splitRows: Array<[string, number, number]> = [
+      [`Teil mit Rechnung (v. ${options.kleinunternehmer ? "Brutto" : "Netto"}, mit Vorsteuer)`, inv.deductible, inv.nonDeductible],
+      ["Teil ohne Rechnung (v. Brutto, ohne Vorsteuer)", extraDeductible, extraNonDeductible],
+    ];
+    for (const [label, deductible, nonDeductible] of splitRows) {
+      y -= 13;
+      page.drawText(label, { x: MARGIN + 16, y, size: 8.5, font, color: GRAY });
+      drawRight(formatEuro(deductible), secondColX - 20, y, 8.5, font, GRAY);
+      drawRight(formatEuro(nonDeductible), width - MARGIN - 4, y, 8.5, font, GRAY);
+    }
+  }
+  y -= 22;
 
   // Bestätigung - hostName/hostRole and the disclaimer are wrapped instead
   // of drawn unbroken, so a long hostRole can't run off the page.
@@ -603,6 +659,36 @@ export async function renderEntertainmentReceiptCover(
         ny -= 13;
       }
       ny -= 7;
+    }
+  }
+
+  for (const item of options.additionalItems ?? []) {
+    const itemPage = doc.addPage(PageSizes.A4);
+    let iy = height - MARGIN;
+    itemPage.drawText("Eigenbeleg – Position ohne Rechnung", { x: MARGIN, y: iy, size: 16, font: bold, color: BLACK });
+    iy -= 18;
+    itemPage.drawText(`Ergänzung zu den Bewirtungsangaben vom ${fields.date}, ${fields.location}`, { x: MARGIN, y: iy, size: 9.5, font, color: GRAY });
+    iy -= 12;
+    itemPage.drawLine({ start: { x: MARGIN, y: iy }, end: { x: width - MARGIN, y: iy }, thickness: 1.5, color: BLACK });
+    const itemRows: Array<[string, string]> = [
+      ["Leistung", item.description],
+      ["Betrag (brutto)", formatEuro(item.gross)],
+      ["Rechnung", item.statusText],
+      ["Grund", item.reason],
+      ...(item.priceEvidence ? ([["Preisnachweis", item.priceEvidence]] as Array<[string, string]>) : []),
+      ["Behandlung", item.treatmentText],
+      ["Abziehbar / nicht abziehbar", `${formatEuro(item.deductible)} / ${formatEuro(item.nonDeductible)}`],
+      ["Bestätigt von", `${fields.hostName}${fields.hostRole ? `, ${fields.hostRole}` : ""}`],
+      ["Elektronisch bestätigt", formatConfirmationTimestamp(options.confirmedAt ?? new Date())],
+    ];
+    for (const [label, value] of itemRows) {
+      iy -= 24;
+      itemPage.drawText(label, { x: MARGIN, y: iy, size: 9.5, font: bold, color: BLACK });
+      const lines = wrapText(value, font, 10.5, contentWidth - 150);
+      lines.forEach((line, i) => {
+        itemPage.drawText(line, { x: MARGIN + 150, y: iy - i * TABLE_ROW_LINE_HEIGHT, size: 10.5, font, color: BLACK });
+      });
+      iy -= (lines.length - 1) * TABLE_ROW_LINE_HEIGHT;
     }
   }
 

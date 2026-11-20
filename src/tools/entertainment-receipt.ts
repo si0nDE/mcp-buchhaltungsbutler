@@ -14,10 +14,18 @@ import {
 import {
   appendCoverToOriginal,
   classifyOriginal,
+  mergeOriginals,
   MAX_ORIGINAL_BYTES,
   runDryChecks,
   sha256Hex,
 } from "./entertainment-receipt-append.js";
+import {
+  ADDITIONAL_ITEM_STATUSES,
+  type AdditionalItemInput,
+  type PlannedAdditionalItems,
+  planAdditionalItems,
+} from "./entertainment-additional-items.js";
+import { fetchRemoteFile, type RemoteFileDeps } from "./remote-file.js";
 import { assertGeneratorType, planMissingInvoice, type MissingInvoicePlan } from "./entertainment-missing-invoice.js";
 import {
   ENTERTAINMENT_TYPES,
@@ -34,6 +42,8 @@ import {
   type ShareholderManagerTreatment,
   accountAdvice,
   allShareholderManagers,
+  assertExternalGuest,
+  payrollNotes,
   consistencyWarnings,
   isBusinessAnlass,
   typeFromParticipants,
@@ -52,7 +62,22 @@ export function formatGermanDate(isoDate: string): string {
   return `${day}.${month}.${year}`;
 }
 
+const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const GERMAN_DATE = /^(\d{2})\.(\d{2})\.(\d{4})$/;
+
+// Both generator tools accept ISO ("2026-09-17") and German ("17.09.2026") dates; string slicing only, no Date (no timezone shift).
+export function toIsoDate(input: string): string {
+  const value = input.trim();
+  if (ISO_DATE.test(value)) return value;
+  const m = GERMAN_DATE.exec(value);
+  if (m) return `${m[3]}-${m[2]}-${m[1]}`;
+  throw new Error(`Ungültiges Datum "${input}": erwartet YYYY-MM-DD oder TT.MM.JJJJ.`);
+}
+export const toGermanDate = (input: string): string => formatGermanDate(toIsoDate(input));
+
 // The only VAT rates that exist in German law for these receipt lines.
+const round2 = (value: number) => Math.round(value * 100) / 100;
+
 const VALID_GERMAN_VAT_RATES = [0, 7, 19];
 // Generous enough to absorb cent-rounding noise on the printed net/vat
 // amounts (e.g. 0.50 / 7.15 = 6.993%, not exactly 7%), tight enough that a
@@ -121,6 +146,7 @@ interface EntertainmentReceiptDocumentArgs {
   location: string;
   occasion: string;
   participants: Array<Participant & { relation?: ParticipantRelation }>;
+  other_attendees_self_paid?: Participant[];
   host_name: string;
   host_role?: string;
   food_net?: number;
@@ -140,6 +166,10 @@ interface EntertainmentReceiptDocumentArgs {
   gross_amount?: number;
   payment_evidence?: { transaction_id_by_customer?: number; description?: string };
   invoice_requests?: Array<{ date: string; channel: string }>;
+  invoice_status_reason?: string;
+  payment_booked_separately?: boolean;
+  on_business_trip?: boolean;
+  additional_items_without_invoice?: AdditionalItemInput[];
   missing_invoice_treatment?: MissingInvoiceTreatment;
   shareholder_manager_treatment?: ShareholderManagerTreatment;
   acknowledge_practice_over_250?: boolean;
@@ -158,6 +188,12 @@ interface PlannedCover {
   plan?: MissingInvoicePlan;
   // Only with an invoice: a declared non-business entertainment_type (no 70/30, no reclass hint).
   nonBusiness?: boolean;
+  // Wage-tax notes for the booking hint (employees / Gesellschafter-Geschäftsführer hosting external guests).
+  payroll: string[];
+  // Only with an invoice and additional_items_without_invoice: `amounts` is then the COMBINED total,
+  // invoiceAmounts the part covered by the bill itself.
+  extras?: PlannedAdditionalItems;
+  invoiceAmounts?: ComputedAmounts;
 }
 
 function planCover(args: CoverArgs, opts: { requireCounterparty: boolean }): PlannedCover {
@@ -166,14 +202,21 @@ function planCover(args: CoverArgs, opts: { requireCounterparty: boolean }): Pla
   const kleinunternehmer = args.kleinunternehmer ?? false;
   const relations = args.participants.map((p) => p.relation).filter((r): r is ParticipantRelation => r !== undefined);
   const knownRelations = relations.length > 0 ? relations : undefined;
+  // Only when every participant carries a relation: a partial list cannot prove "no external guest".
+  assertExternalGuest(args.entertainment_type, relations.length === args.participants.length ? knownRelations : undefined);
   const status = args.original_invoice_status ?? "present";
+  const payroll = payrollNotes(knownRelations, args.on_business_trip);
   const baseFields = {
     date: args.date,
     location: args.location,
     occasion: args.occasion,
     participants: args.participants,
+    otherAttendeesSelfPaid: args.other_attendees_self_paid,
     hostName: args.host_name,
-    hostRole: args.host_role,
+    // Default for a Gesellschafter-Geschäftsführer host; the name itself stays a mandatory question.
+    hostRole:
+      args.host_role ??
+      (args.participants.some((p) => p.name === args.host_name && p.relation === "shareholder_manager") ? "Geschäftsführer" : undefined),
     companyName: args.company_name,
     companyAddress: args.company_address,
     receiptNumber: args.receipt_number,
@@ -181,6 +224,12 @@ function planCover(args: CoverArgs, opts: { requireCounterparty: boolean }): Pla
   };
 
   if (status !== "present") {
+    if (args.additional_items_without_invoice?.length) {
+      throw new Error(
+        "additional_items_without_invoice gilt nur zusammen mit einer vorhandenen Rechnung (original_invoice_status present): " +
+          "ohne Rechnung ist die ganze Bewirtung ein Beleg ohne Rechnung (gross_amount)."
+      );
+    }
     const plan = planMissingInvoice(
       {
         original_invoice_status: status,
@@ -196,6 +245,8 @@ function planCover(args: CoverArgs, opts: { requireCounterparty: boolean }): Pla
         drinks_vat: args.drinks_vat,
         payment_evidence: args.payment_evidence,
         invoice_requests: args.invoice_requests,
+        invoice_status_reason: args.invoice_status_reason,
+        payment_booked_separately: args.payment_booked_separately,
         counterparty: args.counterparty,
         source_receipt_id_by_customer: args.source_receipt_id_by_customer,
         acknowledge_practice_over_250: args.acknowledge_practice_over_250,
@@ -220,6 +271,7 @@ function planCover(args: CoverArgs, opts: { requireCounterparty: boolean }): Pla
       kleinunternehmer,
       warnings: planWarnings,
       plan,
+      payroll,
     };
   }
 
@@ -262,11 +314,19 @@ function planCover(args: CoverArgs, opts: { requireCounterparty: boolean }): Pla
     );
   }
   const ignored = (
-    ["gross_amount", "payment_evidence", "invoice_requests", "missing_invoice_treatment", "acknowledge_practice_over_250"] as const
+    [
+      "gross_amount",
+      "payment_evidence",
+      "invoice_requests",
+      "invoice_status_reason",
+      "payment_booked_separately",
+      "missing_invoice_treatment",
+      "acknowledge_practice_over_250",
+    ] as const
   ).filter((key) => args[key] !== undefined);
   if (ignored.length > 0) {
     warnings.push(
-      `${ignored.join(", ")} gilt nur ohne Originalrechnung (original_invoice_status missing_requested | lost) und wurde ignoriert.`
+      `${ignored.join(", ")} gilt nur ohne Originalrechnung (original_invoice_status missing_requested | lost | held_by_third_party) und wurde ignoriert.`
     );
   }
   const vat = vatRatePlausibility({
@@ -277,7 +337,20 @@ function planCover(args: CoverArgs, opts: { requireCounterparty: boolean }): Pla
     drinksVat: args.drinks_vat ?? 0,
   });
   warnings.push(...vat.warnings, ...vat.hints);
-  const big = largeAmountNotice(amounts.grossTotal);
+  const extras = args.additional_items_without_invoice?.length
+    ? planAdditionalItems(args.additional_items_without_invoice, !nonBusiness)
+    : undefined;
+  if (extras) warnings.push(...extras.warnings);
+  const combined: ComputedAmounts = extras
+    ? {
+        grossTotal: round2(amounts.grossTotal + extras.gross),
+        vatTotal: amounts.vatTotal,
+        deductibleBase: round2(amounts.deductibleBase + extras.gross),
+        deductible: round2(amounts.deductible + extras.deductible),
+        nonDeductible: round2(amounts.nonDeductible + extras.nonDeductible),
+      }
+    : amounts;
+  const big = largeAmountNotice(combined.grossTotal);
   if (big) warnings.push(big);
   const late = zeitnahWarning(args.date);
   if (late) warnings.push(late);
@@ -290,10 +363,12 @@ function planCover(args: CoverArgs, opts: { requireCounterparty: boolean }): Pla
       drinksVat: args.drinks_vat ?? 0,
       tip: args.tip ?? 0,
     },
-    amounts,
+    amounts: combined,
     kleinunternehmer,
     warnings,
+    payroll,
     ...(nonBusiness ? { nonBusiness: true } : {}),
+    ...(extras ? { extras, invoiceAmounts: amounts } : {}),
   };
 }
 
@@ -307,6 +382,7 @@ function renderCover(
     attachmentPrecedes: options.attachmentPrecedes,
     originalSha256: options.originalSha256,
     ...(planned.plan ? { missingInvoice: planned.plan.page } : {}),
+    ...(planned.extras ? { additionalItems: planned.extras.pages, invoiceAmounts: planned.invoiceAmounts } : {}),
   });
 }
 
@@ -326,6 +402,9 @@ async function buildEntertainmentReceiptDocument(
   warnings: string[];
   plan?: MissingInvoicePlan;
   nonBusiness?: boolean;
+  extras?: PlannedAdditionalItems;
+  invoiceAmounts?: ComputedAmounts;
+  payroll: string[];
 }> {
   assertBillFileFieldsPaired(args.bill_file, args.bill_file_type);
   const planned = planCover(args, { requireCounterparty: opts.requireCounterparty ?? false });
@@ -343,6 +422,9 @@ async function buildEntertainmentReceiptDocument(
     warnings: planned.warnings,
     plan: planned.plan,
     nonBusiness: planned.nonBusiness,
+    extras: planned.extras,
+    invoiceAmounts: planned.invoiceAmounts,
+    payroll: planned.payroll,
   };
 }
 
@@ -395,28 +477,50 @@ const NON_BUSINESS_PRESENT_HINT = {
 
 // With an invoice: the exact net total and reclass amount of the page, to be passed on as invoice_net_total.
 // A non-business type gets no reclass at all.
-function buildPresentHint(amounts: ComputedAmounts, kleinunternehmer: boolean, nonBusiness = false) {
+// With positions without invoice, `amounts` is the combined total: invoice_net_total is then the invoice net plus the gross
+// of those positions, reclass_amount the combined non-deductible share (both match the page).
+function buildPresentHint(amounts: ComputedAmounts, kleinunternehmer: boolean, nonBusiness = false, extras?: PlannedAdditionalItems) {
   if (nonBusiness) return NON_BUSINESS_PRESENT_HINT;
   if (kleinunternehmer) return undefined; // Kleinunternehmer split on gross, there is no net reclass
   return {
     invoice_net_total: amounts.deductibleBase.toFixed(2),
     reclass_amount: amounts.nonDeductible.toFixed(2),
+    ...(extras
+      ? {
+          splits_without_invoice: extras.pages.map((p) => ({
+            description: p.description,
+            amount: p.gross.toFixed(2),
+            vat: "0_none",
+            reclass_share: p.nonDeductible.toFixed(2),
+          })),
+        }
+      : {}),
     note:
       "Bei entertainment_split_mode net_reclass invoice_net_total an das Buchungs-Tool übergeben; die Umbuchung 4654 an 4650 " +
-      "beträgt reclass_amount (vat 0_none) und stimmt mit der Bewirtungsseite überein.",
+      "beträgt reclass_amount (vat 0_none) und stimmt mit der Bewirtungsseite überein." +
+      (extras
+        ? " Die Positionen ohne Rechnung (splits_without_invoice) mit vat 0_none auf 4650 buchen, die Positionen der Rechnung wie gewohnt " +
+          "mit ihren Vorsteuer-Codes; die Summe aller Splits entspricht dem Gesamtbetrag der Seite."
+        : ""),
   };
+}
+
+// Wage-tax notes belong to the booking hint (never to the page); they exist even when there is no other hint.
+function withPayroll(hint: object | undefined, payroll: readonly string[] | undefined): object | undefined {
+  if (!payroll || payroll.length === 0) return hint;
+  return { ...(hint ?? {}), payroll_notes: payroll };
 }
 
 async function bookingHintFor(
   client: BBClient,
-  planned: { plan?: MissingInvoicePlan; amounts: ComputedAmounts; nonBusiness?: boolean },
+  planned: { plan?: MissingInvoicePlan; amounts: ComputedAmounts; nonBusiness?: boolean; extras?: PlannedAdditionalItems; payroll?: string[] },
   kleinunternehmer: boolean
 ): Promise<{ booking_hint?: unknown }> {
   if (planned.plan) {
     const chart: Chart = await getChart(client).catch(() => "unknown" as const);
-    return { booking_hint: buildBookingHint(planned.plan, chart) };
+    return { booking_hint: withPayroll(buildBookingHint(planned.plan, chart), planned.payroll) };
   }
-  const hint = buildPresentHint(planned.amounts, kleinunternehmer, planned.nonBusiness);
+  const hint = withPayroll(buildPresentHint(planned.amounts, kleinunternehmer, planned.nonBusiness, planned.extras), planned.payroll);
   return hint ? { booking_hint: hint } : {};
 }
 
@@ -433,7 +537,7 @@ const NO_TEXT_LAYER_WARNING =
 // entertainment-expense.ts: a silently-wrong recomputed cent amount is
 // harder to catch than a transcription error.
 const generateShape = {
-  date: z.string().describe("Bewirtungsdatum, z.B. 24.09.2026"),
+  date: z.string().describe('Bewirtungsdatum, ISO "2026-09-24" oder deutsch "24.09.2026" (beides wird angenommen).'),
   location: z.string().min(1).describe("Ort der Bewirtung (Name des Restaurants + Stadt)"),
   occasion: z
     .string()
@@ -464,6 +568,14 @@ const generateShape = {
         "dafür mitgelieferte Teilnehmerliste (z. B. Anmeldeliste eines Verbandstreffens) darf nicht ungeprüft " +
         "hier übernommen werden, ohne diese Rückfrage zu stellen."
     ),
+  other_attendees_self_paid: z
+    .array(z.object({ name: z.string().min(1), company: z.string().optional() }))
+    .optional()
+    .describe(
+      "Weitere Personen am Tisch, die ihren Verzehr selbst bezahlt haben (z. B. Verbandsvertreter bei getrennter Zahlung). " +
+        "Wird als eigener Block „Weitere Gesprächsteilnehmer (Verzehr nicht Bestandteil dieses Belegs)“ gedruckt, nicht im Anlass-Freitext. " +
+        "Ein Sammelname wie „6 weitere Vertreter des Verbands“ ist zulässig."
+    ),
   host_name: z
     .string()
     .min(1)
@@ -471,7 +583,10 @@ const generateShape = {
       "Die bewirtende Person. MUSS aktiv beim Nutzer erfragt werden - nicht aus Teilnehmerliste, " +
         "Meeting-Kontext oder allgemeinem Wissen ableiten, selbst wenn es naheliegend erscheint."
     ),
-  host_role: z.string().optional().describe("Rolle/Position der bewirtenden Person, nur zur Anzeige"),
+  host_role: z
+    .string()
+    .optional()
+    .describe('Rolle/Position der bewirtenden Person, nur zur Anzeige. Default "Geschäftsführer", wenn die Person als Teilnehmer relation shareholder_manager hat.'),
   food_net: z.number().nonnegative().default(0).describe("Speisen, Netto, exakt wie auf der Rechnung (7 % USt)"),
   food_vat: z.number().nonnegative().default(0).describe("Speisen, ausgewiesene USt exakt wie auf der Rechnung"),
   drinks_net: z.number().nonnegative().default(0).describe("Getränke, Netto, exakt wie auf der Rechnung (19 % USt)"),
@@ -507,8 +622,11 @@ const generateShape = {
     .enum(INVOICE_STATUSES)
     .default("present")
     .describe(
-      "present (Default, bisheriges Verhalten) | missing_requested (beim Gastwirt angefordert, nicht erhalten) | lost (verloren/unleserlich). " +
-        "Ohne Rechnung: gross_amount, payment_evidence und ggf. missing_invoice_treatment Pflicht; Speisen/Getränke-Beträge müssen leer sein."
+      "present (Default, bisheriges Verhalten) | missing_requested (beim Gastwirt angefordert, nicht erhalten) | lost (verloren/unleserlich) | " +
+        "held_by_third_party (Rechnung existiert, liegt aber bei der Person, die bezahlt hat; Pflicht: invoice_status_reason, keine invoice_requests). " +
+        "Ohne Rechnung: gross_amount, payment_evidence (außer mit payment_booked_separately) und ggf. missing_invoice_treatment Pflicht; " +
+        "Speisen/Getränke-Beträge müssen leer sein. Gilt der Status nur für einzelne Positionen neben einem vorhandenen Bon, " +
+        "stattdessen additional_items_without_invoice verwenden."
     ),
   gross_amount: z.number().positive().optional().describe("Nur ohne Rechnung: Zahlbetrag inklusive Trinkgeld."),
   payment_evidence: z
@@ -517,6 +635,40 @@ const generateShape = {
     .describe(
       "Nur ohne Rechnung, Pflicht: Zahlungsnachweis (Banktransaktion und/oder Beschreibung). Mit Transaktion wird der Betrag geprüft " +
         "und der Beleg zugeordnet (beim Hochladen ohne source_receipt_id_by_customer)."
+    ),
+  invoice_status_reason: z
+    .string()
+    .optional()
+    .describe("Nur bei held_by_third_party, Pflicht: Warum die Rechnung bei einer anderen Person liegt (z. B. Auslage durch Dritte). Wird im Klartext gedruckt."),
+  on_business_trip: z
+    .boolean()
+    .optional()
+    .describe(
+      "Die bewirtende Person ist auf Dienstreise: der Hinweis im booking_hint enthält dann zusätzlich die Kürzung der Verpflegungspauschale " +
+        "(§ 9 Abs. 4a Satz 8 EStG). Beim Nutzer erfragen, wenn die Person Arbeitnehmer oder Gesellschafter-Geschäftsführer mit Gehalt ist."
+    ),
+  payment_booked_separately: z
+    .boolean()
+    .optional()
+    .describe(
+      "Nur ohne Rechnung: Die Zahlung wird separat gebucht bzw. zugeordnet. payment_evidence entfällt, auf der Seite steht nichts zur Zahlung."
+    ),
+  additional_items_without_invoice: z
+    .array(
+      z.object({
+        description: z.string().min(1).describe('z. B. "1 × Dessert"'),
+        gross_amount: z.number().positive(),
+        invoice_status: z.enum(ADDITIONAL_ITEM_STATUSES),
+        reason: z.string().min(1).describe("Warum keine Rechnung vorliegt, z. B. separat von einer dritten Person bezahlt; Rechnung liegt bei ihr."),
+        price_evidence: z.string().optional().describe("Preisnachweis, z. B. Speisekarte mit Abrufdatum."),
+        missing_invoice_treatment: z.enum(MISSING_INVOICE_TREATMENTS).optional().describe(MISSING_INVOICE_TREATMENT_HELP),
+      })
+    )
+    .optional()
+    .describe(
+      "Nur mit vorhandener Rechnung (present): Positionen derselben Bewirtung OHNE Rechnung, z. B. ein Dessert, das eine dritte Person " +
+        "ausgelegt hat. Erscheinen im selben Beleg: eigene Tabellenzeile, getrennte Aufteilung (ohne Vorsteuer, 70/30 vom Brutto bzw. " +
+        "100 % nicht abziehbar) und je Position eine Eigenbeleg-Seite. missing_invoice_treatment je Position beim Nutzer erfragen."
     ),
   invoice_requests: z
     .array(z.object({ date: z.string(), channel: z.string().min(1) }))
@@ -546,7 +698,7 @@ const generateShape = {
 
 const uploadShape = {
   ...generateShape,
-  date: z.string().describe('Bewirtungsdatum im ISO-Format "YYYY-MM-DD", z.B. 2026-09-17 (wird an BuchhaltungsButler weitergereicht und für die Anzeige auf der Seite ins deutsche Format umgewandelt).'),
+  date: z.string().describe('Bewirtungsdatum, ISO "2026-09-17" oder deutsch "17.09.2026" (beides wird angenommen; an BuchhaltungsButler geht ISO, auf der Seite steht das deutsche Format).'),
   counterparty: z
     .string()
     .min(1)
@@ -566,6 +718,27 @@ const uploadShape = {
         "EINEN neuen Beleg hoch (Original + Bewirtungsangaben). Kein Base64 durch den Modell-Kontext. Das Original " +
         "bleibt unverändert und wird NICHT gelöscht - erst nach Rückfrage beim Nutzer per set_receipt_deleted. " +
         "Nicht kombinierbar mit bill_file oder link_to_receipt_id_by_customer."
+    ),
+  source_receipt_ids_by_customer: z
+    .array(z.number().int())
+    .min(2)
+    .optional()
+    .describe(
+      "Mehrteiliger Scan EINES Belegs (z. B. oberer und unterer Teil eines langen Kassenbons, je als eigener Beleg in BuchhaltungsButler): " +
+        "id_by_customer der Teile in Seitenreihenfolge. Der Konnektor führt sie serverseitig zu EINEM Original zusammen (Hash über das " +
+        "zusammengeführte Original), hängt die Bewirtungsangaben an und lädt einen Beleg hoch. Die Teile bleiben unverändert und werden " +
+        "nicht gelöscht. Ersetzt source_receipt_id_by_customer (nicht beide angeben); Betrag, Gegenpartei und Rechnungsnummer kommen vom ersten Teil, " +
+        "der einen Wert hat."
+    ),
+  bill_urls: z
+    .array(z.string().url())
+    .min(1)
+    .optional()
+    .describe(
+      "Original NICHT in BuchhaltungsButler: https-Link(s) der Datei (z. B. SharePoint-/OneDrive-Freigabelink mit Direktdownload), in " +
+        "Seitenreihenfolge. Der Konnektor lädt sie serverseitig (nur https, keine internen Adressen, max. 15 MB, PDF/PNG/JPEG), führt mehrere " +
+        "Teile zu einem Original zusammen und arbeitet wie mit bill_file - ohne Base64 durch das Modell. Nicht kombinierbar mit bill_file, " +
+        "source_receipt_id(s)_by_customer oder link_to_receipt_id_by_customer."
     ),
   include_original_hash: z
     .boolean()
@@ -648,6 +821,8 @@ async function verifyPaymentEvidence(
 
 type SourceArgs = EntertainmentReceiptDocumentArgs & {
   source_receipt_id_by_customer: number;
+  // Several scan parts of one receipt: merged in this order into one original. The first id is source_receipt_id_by_customer.
+  source_receipt_ids_by_customer?: number[];
   counterparty?: string;
   link_to_receipt_id_by_customer?: number;
   account?: number;
@@ -689,37 +864,53 @@ async function uploadWithSourceReceipt(client: BBClient, args: SourceArgs): Prom
   }
   // All validation (occasion, Bewirtungsart, mode "Rechnung fehlt") before the original is loaded.
   const planned = planCover({ ...args, date: formatGermanDate(args.date) }, { requireCounterparty: false });
-  const { amounts, plan } = planned;
+  const { plan } = planned;
+  // With positions without invoice the source receipt only covers the invoice part; the new receipt carries the combined total.
+  const amounts = planned.invoiceAmounts ?? planned.amounts;
   const keep = args.keep_original_metadata ?? true;
   const warnings: string[] = [...planned.warnings];
 
-  let original: OriginalReceiptData;
-  try {
-    const result = await client.call<{ data?: OriginalReceiptData }>(
-      "receiptsGetIdByCustomer",
-      { get_file: true },
-      { idSuffix: sourceId }
-    );
-    if (!result.data) throw new Error("leere Antwort");
-    original = result.data;
-  } catch (error) {
-    throw new Error(
-      `Original-Beleg ${sourceId} konnte nicht geladen werden (${error instanceof Error ? error.message : String(error)}). ` +
-        "Es wurde nichts hochgeladen. id_by_customer per list_receipts prüfen."
-    );
+  const sourceIds = args.source_receipt_ids_by_customer ?? [sourceId];
+  const parts: Array<{ id: number; data: OriginalReceiptData; bytes: Uint8Array }> = [];
+  for (const id of sourceIds) {
+    let data: OriginalReceiptData;
+    try {
+      const result = await client.call<{ data?: OriginalReceiptData }>("receiptsGetIdByCustomer", { get_file: true }, { idSuffix: id });
+      if (!result.data) throw new Error("leere Antwort");
+      data = result.data;
+    } catch (error) {
+      throw new Error(
+        `Original-Beleg ${id} konnte nicht geladen werden (${error instanceof Error ? error.message : String(error)}). ` +
+          "Es wurde nichts hochgeladen. id_by_customer per list_receipts prüfen."
+      );
+    }
+    if (!data.file_content) throw new Error(`Original-Beleg ${id} hat keine Datei - es wurde nichts hochgeladen.`);
+    if ((data.file_content.length * 3) / 4 > MAX_ORIGINAL_BYTES) {
+      throw new Error(
+        `Original-Beleg ${id} ist größer als das Limit von 15 MB - es wurde nichts hochgeladen. ` +
+          "Datei verkleinern oder die Bewirtungsangaben per Fall B (link_to_receipt_id_by_customer) hochladen."
+      );
+    }
+    parts.push({ id, data, bytes: new Uint8Array(Buffer.from(data.file_content, "base64")) });
   }
-  if (!original.file_content) {
-    throw new Error(`Original-Beleg ${sourceId} hat keine Datei - es wurde nichts hochgeladen.`);
-  }
-  if ((original.file_content.length * 3) / 4 > MAX_ORIGINAL_BYTES) {
-    throw new Error(
-      `Original-Beleg ${sourceId} ist größer als das Limit von 15 MB - es wurde nichts hochgeladen. ` +
-        "Datei verkleinern oder die Bewirtungsangaben per Fall B (link_to_receipt_id_by_customer) hochladen."
-    );
-  }
-  const originalBytes = new Uint8Array(Buffer.from(original.file_content, "base64"));
-  const kind = classifyOriginal(originalBytes);
+  const multi = parts.length > 1;
+  const partKinds = parts.map((p) => classifyOriginal(p.bytes));
+  const originalBytes = multi
+    ? await mergeOriginals(parts.map((p, i) => ({ bytes: p.bytes, kind: partKinds[i] })))
+    : parts[0].bytes;
+  const kind = multi ? "pdf" : partKinds[0];
   const originalSha256 = sha256Hex(originalBytes);
+  // Metadata for the new receipt: the first part that has a value (amount, counterparty, invoice number), the rest from the first part.
+  const firstWith = (key: "amount" | "counterparty" | "invoicenumber") =>
+    parts.map((p) => p.data[key]).find((v) => v !== undefined && v !== null && v !== "");
+  const original: OriginalReceiptData = {
+    ...parts[0].data,
+    amount: firstWith("amount") as string | number | undefined,
+    counterparty: firstWith("counterparty") as string | undefined,
+    invoicenumber: firstWith("invoicenumber") as string | undefined,
+  };
+  const originalFileContent = multi ? Buffer.from(originalBytes).toString("base64") : original.file_content!;
+  if (multi) warnings.push(`${parts.length} Teile (${sourceIds.join(", ")}) wurden in dieser Reihenfolge zu einem Original zusammengeführt.`);
 
   const originalAmount = original.amount === undefined || original.amount === "" ? NaN : Number(original.amount);
   if (Number.isFinite(originalAmount)) {
@@ -743,7 +934,7 @@ async function uploadWithSourceReceipt(client: BBClient, args: SourceArgs): Prom
     );
   }
   if (plan) warnings.push(...(await verifyPaymentEvidence(client, args, plan)));
-  if (kind !== "pdf" || (await extractReceiptText(original.file_content)) === undefined) {
+  if (kind !== "pdf" || (await extractReceiptText(originalFileContent)) === undefined) {
     warnings.push(NO_TEXT_LAYER_WARNING);
   }
 
@@ -770,7 +961,7 @@ async function uploadWithSourceReceipt(client: BBClient, args: SourceArgs): Prom
   }
   const originalAccount = Number(original.account);
   const account = args.account ?? (keep && Number.isInteger(originalAccount) && originalAccount > 0 ? originalAccount : undefined);
-  const baseName = original.filename ? String(original.filename).replace(/\.[A-Za-z0-9]{1,5}$/, "") : `Beleg_${sourceId}`;
+  const baseName = original.filename ? String(original.filename).replace(/\.[A-Za-z0-9]{1,5}$/, "") : `Beleg_${sourceIds.join("_")}`;
   const uploadParams = {
     file: Buffer.from(merged.pdfBytes).toString("base64"),
     type: keep && original.type ? original.type : "invoice inbound",
@@ -780,7 +971,7 @@ async function uploadWithSourceReceipt(client: BBClient, args: SourceArgs): Prom
     counterparty,
     invoice_number: billReference,
     date: keep && original.date ? original.date : args.date,
-    amount: keep && Number.isFinite(originalAmount) ? originalAmount : amounts.grossTotal,
+    amount: keep && Number.isFinite(originalAmount) && !planned.extras ? originalAmount : planned.amounts.grossTotal,
     currency: "EUR",
     // Without an invoice there is no rate: "" is BuchhaltungsButler's "not available" signal.
     vat_rate: plan
@@ -803,7 +994,7 @@ async function uploadWithSourceReceipt(client: BBClient, args: SourceArgs): Prom
     throw new Error(
       `Upload fehlgeschlagen (${error instanceof Error ? error.message : String(error)}). Nicht automatisch ` +
         "wiederholt (Duplikatgefahr: der Beleg kann trotzdem angelegt worden sein). Vor einem erneuten Versuch per " +
-        `list_receipts (Gegenpartei/Datum) prüfen. Original ${sourceId} ist unverändert.`
+        `list_receipts (Gegenpartei/Datum) prüfen. Original ${sourceIds.join(", ")} ${multi ? "sind" : "ist"} unverändert.`
     );
   }
 
@@ -833,7 +1024,7 @@ async function uploadWithSourceReceipt(client: BBClient, args: SourceArgs): Prom
     const wantedAmount = Number(uploadParams.amount);
     for (const row of rows) {
       const rowId = toId(row.id_by_customer);
-      if (rowId === sourceId || (newId !== undefined && rowId === newId)) continue;
+      if ((typeof rowId === "number" && sourceIds.includes(rowId)) || (newId !== undefined && rowId === newId)) continue;
       if (row.deleted === "1" || row.deleted === 1 || row.deleted === true) continue;
       const matches: string[] = [];
       if (row.date === uploadParams.date) matches.push("date");
@@ -841,7 +1032,8 @@ async function uploadWithSourceReceipt(client: BBClient, args: SourceArgs): Prom
         matches.push("counterparty");
       }
       if (Math.abs(Number(row.amount) - wantedAmount) <= AMOUNT_TOLERANCE + 1e-9) matches.push("amount");
-      const linkedToOriginal = toId(row.link_to_receipt_id_by_customer) === sourceId;
+      const linkedId = toId(row.link_to_receipt_id_by_customer);
+      const linkedToOriginal = typeof linkedId === "number" && sourceIds.includes(linkedId);
       const sameCore = ["date", "counterparty", "amount"].every((m) => matches.includes(m));
       if (!sameCore && !linkedToOriginal) continue;
       if (billReference && row.invoicenumber && String(row.invoicenumber) === billReference) matches.push("invoicenumber");
@@ -883,6 +1075,7 @@ async function uploadWithSourceReceipt(client: BBClient, args: SourceArgs): Prom
     status: "ok",
     new_receipt_id_by_customer: newId ?? null,
     original_receipt_id_by_customer: sourceId,
+    ...(multi ? { original_receipt_ids_by_customer: sourceIds } : {}),
     original_deleted: false,
     pages_before: merged.pagesBefore,
     pages_after: merged.pagesAfter,
@@ -891,17 +1084,17 @@ async function uploadWithSourceReceipt(client: BBClient, args: SourceArgs): Prom
     duplicates_found: duplicates,
     checks,
     amounts: {
-      gross_total: amounts.grossTotal,
-      vat_total: amounts.vatTotal,
-      deductible: amounts.deductible,
-      non_deductible: amounts.nonDeductible,
+      gross_total: planned.amounts.grossTotal,
+      vat_total: planned.amounts.vatTotal,
+      deductible: planned.amounts.deductible,
+      non_deductible: planned.amounts.nonDeductible,
     },
     warnings,
     ...hint,
     next_step_hint:
       (newId !== undefined
-        ? `Original ${sourceId} nach Bestätigung des Anwenders mit set_receipt_deleted entfernen, dann auf ${newId} buchen.`
-        : `Neue Beleg-ID per list_receipts ermitteln. Original ${sourceId} nach Bestätigung des Anwenders mit set_receipt_deleted entfernen, dann auf den neuen Beleg buchen.`) +
+        ? `Original ${sourceIds.join(", ")} nach Bestätigung des Anwenders mit set_receipt_deleted entfernen, dann auf ${newId} buchen.`
+        : `Neue Beleg-ID per list_receipts ermitteln. Original ${sourceIds.join(", ")} nach Bestätigung des Anwenders mit set_receipt_deleted entfernen, dann auf den neuen Beleg buchen.`) +
       assignHint,
   });
 }
@@ -912,7 +1105,11 @@ const MISSING_INVOICE_DESCRIPTION =
   "dann selbst der Beleg (ein Upload), ohne Vorsteuer. source_receipt_id_by_customer bleibt optional. Die Antwort enthält " +
   "booking_hint mit den Splits für die Buchungs-Tools.";
 
-export function createEntertainmentReceiptTools(client: BBClient, policyLoader: () => Promise<Policy> = loadPolicy): [ToolDef, ToolDef] {
+export function createEntertainmentReceiptTools(
+  client: BBClient,
+  policyLoader: () => Promise<Policy> = loadPolicy,
+  remote: RemoteFileDeps = {}
+): [ToolDef, ToolDef] {
   // Ohne Angabe gilt der Kleinunternehmer-Status aus der Hausregel (set_policy), sonst Regelbesteuerung.
   const withKleinunternehmer = async <T extends { kleinunternehmer?: boolean }>(args: T): Promise<T & { kleinunternehmer: boolean }> => ({
     ...args,
@@ -932,10 +1129,10 @@ export function createEntertainmentReceiptTools(client: BBClient, policyLoader: 
     outputSchema: OBJECT_OUTPUT_SHAPE,
     inputSchema: generateShape,
     async handler(rawArgs) {
-      const args = await withKleinunternehmer(rawArgs);
-      const { pdfBytes, amounts, mergedWithBill, warnings, plan, nonBusiness } = await buildEntertainmentReceiptDocument(args);
+      const args = await withKleinunternehmer({ ...rawArgs, date: toGermanDate(rawArgs.date) });
+      const { pdfBytes, amounts, mergedWithBill, warnings, plan, nonBusiness, extras, payroll } = await buildEntertainmentReceiptDocument(args);
       // No API calls here, so the chart stays unknown (no account numbers in the hint).
-      const presentHint = plan ? undefined : buildPresentHint(amounts, args.kleinunternehmer ?? false, nonBusiness);
+      const presentHint = plan ? undefined : withPayroll(buildPresentHint(amounts, args.kleinunternehmer ?? false, nonBusiness, extras), payroll);
       return ok({
         pdf_base64: Buffer.from(pdfBytes).toString("base64"),
         merged_with_bill: mergedWithBill,
@@ -944,10 +1141,38 @@ export function createEntertainmentReceiptTools(client: BBClient, policyLoader: 
         deductible: amounts.deductible,
         non_deductible: amounts.nonDeductible,
         ...(warnings.length > 0 ? { warnings } : {}),
-        ...(plan ? { booking_hint: buildBookingHint(plan, "unknown") } : presentHint ? { booking_hint: presentHint } : {}),
+        ...(plan
+          ? { booking_hint: withPayroll(buildBookingHint(plan, "unknown"), payroll) }
+          : presentHint
+            ? { booking_hint: presentHint }
+            : {}),
       });
     },
   });
+
+  // bill_urls -> bill_file/bill_file_type (the existing "Fall A" merge), downloaded server-side. Several parts are merged first.
+  async function resolveBillUrls<T extends { bill_urls?: string[]; bill_file?: string; bill_file_type?: "pdf" | "png" | "jpeg" }>(
+    args: T & { source_receipt_id_by_customer?: number; source_receipt_ids_by_customer?: number[]; link_to_receipt_id_by_customer?: number }
+  ): Promise<T & { source_receipt_id_by_customer?: number; source_receipt_ids_by_customer?: number[]; link_to_receipt_id_by_customer?: number }> {
+    if (!args.bill_urls?.length) return args;
+    if (
+      args.bill_file !== undefined ||
+      args.bill_file_type !== undefined ||
+      args.source_receipt_id_by_customer !== undefined ||
+      args.source_receipt_ids_by_customer !== undefined ||
+      args.link_to_receipt_id_by_customer !== undefined
+    ) {
+      throw new Error(
+        "bill_urls schließt bill_file, source_receipt_id(s)_by_customer und link_to_receipt_id_by_customer aus - nur ein Weg für das Original. Es wurde nichts hochgeladen."
+      );
+    }
+    const files = [];
+    for (const url of args.bill_urls) files.push(await fetchRemoteFile(url, { classify: true, ...remote }));
+    const only = files[0];
+    const bytes = files.length === 1 ? only.bytes : await mergeOriginals(files.map((f) => ({ bytes: f.bytes, kind: f.kind! })));
+    const kind = files.length === 1 ? only.kind! : "pdf";
+    return { ...args, bill_file: Buffer.from(bytes).toString("base64"), bill_file_type: kind };
+  }
 
   const generateAndUploadEntertainmentReceipt = defineTool({
     name: "generate_and_upload_entertainment_receipt",
@@ -968,9 +1193,17 @@ export function createEntertainmentReceiptTools(client: BBClient, policyLoader: 
     outputSchema: OBJECT_OUTPUT_SHAPE,
     inputSchema: uploadShape,
     async handler(rawArgs) {
-      const args = await withKleinunternehmer(rawArgs);
-      if (args.source_receipt_id_by_customer !== undefined) {
-        return uploadWithSourceReceipt(client, { ...args, source_receipt_id_by_customer: args.source_receipt_id_by_customer });
+      const withDate = await withKleinunternehmer({ ...rawArgs, date: toIsoDate(rawArgs.date) });
+      const args = await resolveBillUrls(withDate);
+      const partIds = args.source_receipt_ids_by_customer;
+      if (partIds !== undefined && args.source_receipt_id_by_customer !== undefined) {
+        throw new Error("source_receipt_ids_by_customer ersetzt source_receipt_id_by_customer - nur eines von beiden angeben. Es wurde nichts hochgeladen.");
+      }
+      if (partIds !== undefined || args.source_receipt_id_by_customer !== undefined) {
+        return uploadWithSourceReceipt(client, {
+          ...args,
+          source_receipt_id_by_customer: (partIds?.[0] ?? args.source_receipt_id_by_customer)!,
+        });
       }
       const status = args.original_invoice_status ?? "present";
       if (status === "present") {
@@ -993,7 +1226,7 @@ export function createEntertainmentReceiptTools(client: BBClient, policyLoader: 
 
       // Without a source receipt the page itself is the receipt in the mode "Rechnung fehlt", so the
       // counterparty is mandatory there (reported together with all other missing fields).
-      const { pdfBytes, amounts, mergedWithBill, warnings, plan, nonBusiness } = await buildEntertainmentReceiptDocument(
+      const { pdfBytes, amounts, mergedWithBill, warnings, plan, nonBusiness, extras, payroll } = await buildEntertainmentReceiptDocument(
         { ...args, date: formatGermanDate(args.date) },
         { requireCounterparty: true }
       );
@@ -1051,7 +1284,7 @@ export function createEntertainmentReceiptTools(client: BBClient, policyLoader: 
           );
         }
       }
-      const hint = await bookingHintFor(client, { plan, amounts, nonBusiness }, args.kleinunternehmer ?? false);
+      const hint = await bookingHintFor(client, { plan, amounts, nonBusiness, extras, payroll }, args.kleinunternehmer ?? false);
 
       return ok({
         id_by_customer: readUploadedId(result) ?? null,

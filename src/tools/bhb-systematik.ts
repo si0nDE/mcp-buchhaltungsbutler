@@ -289,6 +289,14 @@ export const SERVER_INSTRUCTIONS = [
     "(0_none gross), § 13b/i.g.E. with the codes without Vorsteuer (get_booking_guide kleinunternehmer).",
   "- Fixed (festgeschrieben) postings are corrected by a reversal posting (cancel_posting does this only for ids the user " +
     "approved), never silently removed.",
+  "- Receipt intake by e-mail: get_policy receipt_intake names the company's intake address and the allowed sender accounts. Never mail " +
+    "receipts to BuchhaltungsButler's own address or from another company's default account; send only to receipt_intake.email, always " +
+    "with an explicit sender account from allowed_senders, and only after the user confirmed recipient, sender, subject and attachment. " +
+    "Prefer upload_receipt with a link (bill_url) over mailing.",
+  "- Bewirtungsbeleg: always the connector's generator (generate_and_upload_entertainment_receipt, original via source_receipt_id_by_customer " +
+    "or bill_url), never a self-built PDF. The page holds facts and the calculation only; risk and case-law remarks go into the answer, never on the page. " +
+    "Ask participants, who paid for themselves (other_attendees_self_paid), the occasion, the treatment of positions without invoice and the " +
+    "approval in ONE round.",
   "- Evaluations (create_report/get_report/get_account_ledger): generated asynchronously, a new report of a type replaces " +
     "the previous one; use base=date_delivery_else_date to follow the Leistungsdatum like the USt-Voranmeldung.",
 ].join("\n");

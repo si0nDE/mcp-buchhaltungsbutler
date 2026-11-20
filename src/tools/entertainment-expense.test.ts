@@ -517,3 +517,29 @@ describe("guardEntertainmentBooking final review", () => {
     expect(result.warnings.some((w) => w.includes("host_confirmed ist deprecated"))).toBe(true);
   });
 });
+
+describe("gemischte Splits mit und ohne Vorsteuer (Bon plus Position ohne Rechnung)", () => {
+  const fields = { participants: "Anna Beispiel, Max Mustermann", occasion: "Vertragsgespräch", bewirtungsangaben_signed: true };
+
+  it("gross_split: the 70/30 check runs on the sums, so splits with 19_pre, 7_pre and 0_none pass together", () => {
+    const splits = [
+      { postingaccount: 4650, amount: "6.88", vat: "19_pre" },
+      { postingaccount: 4650, amount: "16.88", vat: "7_pre" },
+      { postingaccount: 4650, amount: "7.63", vat: "0_none" },
+      { postingaccount: 4654, amount: "13.45", vat: "0_none" },
+    ];
+    expect(() => guardEntertainmentBooking(splits, fields)).not.toThrow();
+  });
+
+  it("net_reclass: reclass of 13.45 from invoice_net_total 44.84 (33.94 net plus 10.90 without invoice)", () => {
+    const hint = computeEntertainmentReclass(
+      [
+        { postingaccount: 4650, amount: "11.70", vat: "19_pre" },
+        { postingaccount: 4650, amount: "25.80", vat: "7_pre" },
+        { postingaccount: 4650, amount: "10.90", vat: "0_none" },
+      ],
+      44.84
+    );
+    expect(hint?.amount).toBe("13.45");
+  });
+});

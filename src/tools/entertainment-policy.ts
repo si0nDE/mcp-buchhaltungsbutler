@@ -14,7 +14,7 @@ export const ENTERTAINMENT_TYPES = [
 ] as const;
 export type EntertainmentType = (typeof ENTERTAINMENT_TYPES)[number];
 
-export const INVOICE_STATUSES = ["present", "missing_requested", "lost"] as const;
+export const INVOICE_STATUSES = ["present", "missing_requested", "lost", "held_by_third_party"] as const;
 export type InvoiceStatus = (typeof INVOICE_STATUSES)[number];
 
 export const MISSING_INVOICE_TREATMENTS = ["practice_70_30_no_vat", "conservative_100_nondeductible"] as const;
@@ -144,6 +144,37 @@ export function consistencyWarnings(
     );
   }
   return warnings;
+}
+
+// Hard stop for the generators (the booking guard keeps the softer warning above): a "business" entertainment with
+// only the host side at the table is no Bewirtung. Only fires when every participant has a known relation.
+export function assertExternalGuest(type: EntertainmentType | undefined, relations: readonly ParticipantRelation[] | undefined): void {
+  if (type !== "business" && type !== "business_mixed") return;
+  if (relations === undefined || relations.length === 0 || relations.some(isExternalLike)) return;
+  throw new Error(
+    "Keine Bewirtung: Nur die Gastgeberseite verzehrt (kein Teilnehmer mit relation external, shareholder oder freelancer). " +
+      "Bei Kapitalgesellschaften sind das Reisekosten (Verpflegungspauschale) bzw. Arbeitslohn zu prüfen, beim Einzelunternehmer nur die " +
+      "Pauschale. Wer selbst gezahlt hat, gehört nicht in participants, sondern in other_attendees_self_paid; ist ein bewirteter " +
+      "Externer dabei, ihn mit relation external ergänzen. Es wurde nichts erzeugt oder hochgeladen."
+  );
+}
+
+// Booking-hint notes on wage tax for employees / Gesellschafter-Geschäftsführer who host external guests.
+// Hint only (never on the receipt page). 40 % of the 28 € full-day allowance = 11.20 € (§ 9 Abs. 4a Satz 8 EStG).
+export function payrollNotes(relations: readonly ParticipantRelation[] | undefined, onBusinessTrip: boolean | undefined): string[] {
+  if (!relations || !relations.some(isExternalLike)) return [];
+  if (!relations.some((r) => r === "employee" || r === "shareholder_manager")) return [];
+  const notes = [
+    "Teilnahme an geschäftlich veranlasster Bewirtung: kein Arbeitslohn (R 8.1 Abs. 8 Nr. 1 LStR). " +
+      "Auch der Anteil der eigenen Leute ist nur zu 70 % abziehbar.",
+  ];
+  if (onBusinessTrip) {
+    notes.push(
+      "Dienstreise: Verpflegungspauschale für diesen Tag kürzen, Mittag-/Abendessen 40 % der vollen Tagespauschale (Inland 11,20 €), " +
+        "§ 9 Abs. 4a Satz 8 EStG."
+    );
+  }
+  return notes;
 }
 
 export function typeFromParticipants(relations: readonly ParticipantRelation[]): EntertainmentType | undefined {

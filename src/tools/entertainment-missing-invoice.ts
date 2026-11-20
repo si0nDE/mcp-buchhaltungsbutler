@@ -5,7 +5,6 @@ import {
   collectMissingPolicyFields,
   INTERNAL_NO_INVOICE_WARNING,
   isBusinessAnlass,
-  LATE_INVOICE_POINTER,
   resolveEntertainmentContext,
   splitGross,
   type EntertainmentType,
@@ -14,6 +13,7 @@ import {
   type ParticipantRelation,
   type ShareholderManagerTreatment,
 } from "./entertainment-policy.js";
+import { HELD_BY_THIRD_PARTY_TEXT } from "./entertainment-additional-items.js";
 import type { MissingInvoicePageData } from "./entertainment-receipt-pdf.js";
 
 export const SMALL_AMOUNT_LIMIT = 250;
@@ -32,6 +32,10 @@ export interface MissingInvoiceArgs {
   drinks_vat?: number;
   payment_evidence?: { transaction_id_by_customer?: number; description?: string };
   invoice_requests?: Array<{ date: string; channel: string }>;
+  // Mandatory for held_by_third_party (why the invoice is not with the company).
+  invoice_status_reason?: string;
+  // The payment is booked separately: no payment_evidence needed, nothing about the payment on the page.
+  payment_booked_separately?: boolean;
   counterparty?: string;
   source_receipt_id_by_customer?: number;
   acknowledge_practice_over_250?: boolean;
@@ -64,13 +68,14 @@ const money = (value: number) => value.toFixed(2).replace(".", ",");
 const STATUS_TEXT: Record<Exclude<InvoiceStatus, "present">, string> = {
   missing_requested: "Originalrechnung nicht vorhanden (beim Gastwirt angefordert, nicht erhalten)",
   lost: "Originalrechnung nicht mehr vorhanden (verloren oder unleserlich)",
+  held_by_third_party: HELD_BY_THIRD_PARTY_TEXT,
 };
 
 export function planMissingInvoice(args: MissingInvoiceArgs, opts: { requireCounterparty: boolean }): MissingInvoicePlan {
   assertGeneratorType(args.entertainment_type);
   const status = args.original_invoice_status;
   if (status === "present") {
-    throw new Error('planMissingInvoice is only for original_invoice_status "missing_requested" or "lost".');
+    throw new Error('planMissingInvoice is only for original_invoice_status "missing_requested", "lost" or "held_by_third_party".');
   }
 
   const policyFields = {
@@ -81,12 +86,18 @@ export function planMissingInvoice(args: MissingInvoiceArgs, opts: { requireCoun
   };
   const missing = collectMissingPolicyFields(policyFields, status);
   if (args.gross_amount === undefined) missing.push("gross_amount (Zahlbetrag inkl. Trinkgeld)");
-  const evidence = args.payment_evidence;
-  if (!evidence || (evidence.transaction_id_by_customer === undefined && !evidence.description?.trim())) {
+  const evidence = args.payment_booked_separately ? undefined : args.payment_evidence;
+  if (
+    !args.payment_booked_separately &&
+    (!evidence || (evidence.transaction_id_by_customer === undefined && !evidence.description?.trim()))
+  ) {
     missing.push("payment_evidence (transaction_id_by_customer und/oder description)");
   }
   if (status === "missing_requested" && !(args.invoice_requests && args.invoice_requests.length > 0)) {
     missing.push("invoice_requests (mindestens eine Anforderung beim Gastwirt mit Datum und Kanal)");
+  }
+  if (status === "held_by_third_party" && !args.invoice_status_reason?.trim()) {
+    missing.push("invoice_status_reason (warum die Rechnung bei einer anderen Person liegt, z. B. Auslage)");
   }
   if (opts.requireCounterparty && args.source_receipt_id_by_customer === undefined && !args.counterparty?.trim()) {
     missing.push("counterparty (Gaststätte; ohne source_receipt_id_by_customer ist die Seite selbst der Beleg)");
@@ -152,6 +163,7 @@ export function planMissingInvoice(args: MissingInvoiceArgs, opts: { requireCoun
   }
 
   const noteLines: string[] = [STATUS_TEXT[status]];
+  if (status === "held_by_third_party") noteLines.push(`Grund: ${args.invoice_status_reason!.trim()}`);
   for (const request of args.invoice_requests ?? []) {
     noteLines.push(`Anforderung der Rechnung beim Gastwirt am ${request.date} (${request.channel}).`);
   }
@@ -160,12 +172,11 @@ export function planMissingInvoice(args: MissingInvoiceArgs, opts: { requireCoun
   }
   if (evidence?.description?.trim()) noteLines.push(`Zahlungsnachweis: ${evidence.description.trim()}`);
   noteLines.push("Aufteilung Speisen/Getränke und Umsatzsteuer: nicht bekannt. Kein Vorsteuerabzug (§ 15 Abs. 1 Satz 1 Nr. 1 UStG).");
-  // businessWarnings[0] is the "Kein Vorsteuerabzug" sentence, already its own note line above. The pointer into
-  // the repo docs stays in the warnings only: a receipt page must not print repository paths.
-  noteLines.push(
-    ...(isBusiness ? businessWarnings.slice(1).filter((w) => w !== LATE_INVOICE_POINTER) : [INTERNAL_NO_INVOICE_WARNING])
-  );
-  if (practiceOver250) noteLines.push(warnings[warnings.length - 1]);
+  // The page is a record of facts and the calculation. Case law, risk and source remarks (BFH, Dennerlein, "Anerkennung
+  // offen", repo paths) stay in the tool response (warnings) and never go on the receipt.
+  if (isBusiness && treatment === "conservative_100_nondeductible") {
+    noteLines.push("Behandlung ohne Rechnung: 100 % nicht abziehbar.");
+  }
 
   const labels = isBusiness
     ? treatment === "conservative_100_nondeductible"

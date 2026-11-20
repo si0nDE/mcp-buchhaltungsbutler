@@ -83,6 +83,38 @@ describe("transactions tools", () => {
     });
   });
 
+  const amountRows = {
+    success: true,
+    rows: 3,
+    data: [
+      { id_by_customer: "1", to_from: "Restaurant", amount: "-37.50", booking_date: "2026-11-18", purpose: "Karte" },
+      { id_by_customer: "2", to_from: "Hotel", amount: "-120.00", booking_date: "2026-11-18", purpose: "Zimmer" },
+      { id_by_customer: "3", to_from: "Kunde", amount: "37.50", booking_date: "2026-11-19", purpose: "Zahlung" },
+    ],
+  };
+  const ids = (result: { content: Array<{ text: string }> }) =>
+    JSON.parse(result.content[0].text).map((r: { id_by_customer: string }) => r.id_by_customer);
+
+  it("list_transactions amount matches exactly, sign ignored, filtered locally", async () => {
+    const client = mockClient(amountRows);
+    const [listTransactions] = createTransactionsTools(client);
+    const result = await listTransactions.handler({ amount: 37.5, date_from: "2026-11-01", date_to: "2026-11-30", limit: 20, offset: 0 });
+    expect(ids(result)).toEqual(["1", "3"]);
+    expect(client.call).toHaveBeenCalledWith("transactionsGet", expect.not.objectContaining({ amount: expect.anything() }));
+  });
+
+  it("list_transactions amount_min/amount_max bound the absolute amount", async () => {
+    const [listTransactions] = createTransactionsTools(mockClient(amountRows));
+    const result = await listTransactions.handler({ amount_min: 100, amount_max: 150, limit: 20, offset: 0 });
+    expect(ids(result)).toEqual(["2"]);
+  });
+
+  it("list_transactions numeric query also matches the amount (37,50 and 37.50)", async () => {
+    const [listTransactions] = createTransactionsTools(mockClient(amountRows));
+    expect(ids(await listTransactions.handler({ query: "37.50", limit: 20, offset: 0 }))).toEqual(["1", "3"]);
+    expect(ids(await listTransactions.handler({ query: "37,50", limit: 20, offset: 0 }))).toEqual(["1", "3"]);
+  });
+
   it("list_transactions query sweeps the window, filters locally and reports counts before and after", async () => {
     const rows = [
       { id_by_customer: "1", to_from: "Beispiel Cloud Inc.", amount: "-10.00", booking_date: "2026-01-01", purpose: "Abo" },

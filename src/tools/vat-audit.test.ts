@@ -161,6 +161,7 @@ describe("audit_vat_period with read_receipt_text and a house rule", () => {
     const [tool] = createVatAuditTools(c, async () => ({
       vat_policy: { foreign_supplier_domestic_vat_no_rc_hint: "as_invoiced" },
       tax_profile: { kleinunternehmer: null, debitoren_kreditoren: null },
+      receipt_intake: { email: null, allowed_senders: [] },
       history: [],
     }));
     const res = JSON.parse(

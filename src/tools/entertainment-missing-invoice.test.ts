@@ -99,11 +99,21 @@ describe("planMissingInvoice", () => {
     expect(() => planMissingInvoice({ ...base, entertainment_type: "sole_proprietor_self" }, { requireCounterparty: true })).toThrow(/Verpflegungs/);
   });
 
-  it("puts the practice warnings and Q42 into the page notes, with the Vorsteuer sentence once", () => {
-    const notes = planMissingInvoice(base, { requireCounterparty: true }).page.noteLines.join("\n");
-    expect(notes).toContain("X R 57/09");
-    expect(notes).toContain("Q42");
+  it("keeps risk and case-law remarks off the page but in the warnings, with the Vorsteuer sentence once", () => {
+    const plan = planMissingInvoice(base, { requireCounterparty: true });
+    const notes = plan.page.noteLines.join("\n");
+    expect(notes).not.toMatch(/BFH|Q42|Praxis|Anerkennung|Risiko/);
+    expect(plan.warnings.join(" ")).toContain("X R 57/09");
     expect(notes.split("Kein Vorsteuerabzug").length - 1).toBe(1);
+  });
+
+  it("prints no risk wording on the page for the over-250 practice case either", () => {
+    const plan = planMissingInvoice(
+      { ...base, gross_amount: 300, acknowledge_practice_over_250: true },
+      { requireCounterparty: true }
+    );
+    expect(plan.page.noteLines.join("\n")).not.toMatch(/BFH|Q42|Dennerlein|Praxis|Anerkennung|Risiko|Nutzerentscheid/);
+    expect(plan.warnings.join(" ")).toContain("Q42");
   });
 
   it("puts the conservative 100 % note into the page notes, with the Vorsteuer sentence once", () => {
@@ -115,12 +125,13 @@ describe("planMissingInvoice", () => {
     expect(notes.split("Kein Vorsteuerabzug").length - 1).toBe(1);
   });
 
-  it("puts the internal R 4.10 note into the page notes for non-business types", () => {
-    const notes = planMissingInvoice(
+  it("keeps the internal R 4.10 remark in the warnings, not on the page, for non-business types", () => {
+    const plan = planMissingInvoice(
       { ...base, entertainment_type: "internal_employees", missing_invoice_treatment: undefined },
       { requireCounterparty: true }
-    ).page.noteLines.join("\n");
-    expect(notes).toContain("R 4.10 Abs. 5 Satz 9");
+    );
+    expect(plan.page.noteLines.join("\n")).not.toContain("R 4.10");
+    expect(plan.warnings.join(" ")).toContain("R 4.10 Abs. 5 Satz 9");
   });
 
   it("rejects a gross amount of 0 or below", () => {
@@ -148,5 +159,39 @@ describe("planMissingInvoice final review", () => {
     expect(plan.page.noteLines.join("\n")).not.toContain("docs/");
     expect(plan.page.noteLines.join("\n")).toContain("100 % nicht abziehbar");
     expect(plan.warnings.join(" ")).toContain("docs/bewirtungsbeleg-faq.md");
+  });
+});
+
+describe("held_by_third_party and payment_booked_separately", () => {
+  const { invoice_requests: _requests, ...withoutRequests } = base as unknown as Record<string, unknown>;
+  const held = { ...withoutRequests, original_invoice_status: "held_by_third_party", invoice_status_reason: "Auslage durch Dritte" } as never;
+
+  it("needs no invoice_requests, prints the status and reason in plain text", () => {
+    const plan = planMissingInvoice(held, { requireCounterparty: true });
+    const notes = plan.page.noteLines.join("\n");
+    expect(notes).toContain("Rechnung liegt bei der Person, die bezahlt hat");
+    expect(notes).toContain("Grund: Auslage durch Dritte");
+    expect(notes).not.toContain("held_by_third_party");
+    expect(notes).not.toContain("Anforderung der Rechnung");
+  });
+
+  it("requires invoice_status_reason", () => {
+    expect(() =>
+      planMissingInvoice({ ...(held as object), invoice_status_reason: undefined } as never, { requireCounterparty: true })
+    ).toThrow(/invoice_status_reason/);
+  });
+
+  it("payment_booked_separately drops the payment_evidence duty and any payment line", () => {
+    const plan = planMissingInvoice(
+      { ...(held as object), payment_evidence: undefined, payment_booked_separately: true } as never,
+      { requireCounterparty: true }
+    );
+    expect(plan.page.noteLines.join("\n")).not.toContain("Zahlungsnachweis");
+  });
+
+  it("still requires payment_evidence without payment_booked_separately", () => {
+    expect(() =>
+      planMissingInvoice({ ...(held as object), payment_evidence: undefined } as never, { requireCounterparty: true })
+    ).toThrow(/payment_evidence/);
   });
 });

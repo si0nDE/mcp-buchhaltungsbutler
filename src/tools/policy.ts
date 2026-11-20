@@ -21,12 +21,15 @@ export interface Policy {
   // Debitoren/Kreditoren: "aktiv" (BHB-Einstellung 'Debitoren und Kreditoren aktivieren', Modi Selektiv und Sammelkonto zählen als aktiv),
   // "aus" oder null (nicht festgelegt). Wird nie aus Buchungen abgeleitet.
   tax_profile: { kleinunternehmer: boolean | null; debitoren_kreditoren: DebitorenKreditoren | null };
+  // E-Mail-Eingang für Belege: Adresse der Firma und die Absenderkonten, von denen aus gesendet werden darf. Nie die BHB-Adresse direkt.
+  receipt_intake: { email: string | null; allowed_senders: string[] };
   history: Array<{ at: string; change: Record<string, unknown>; reason: string }>;
 }
 
 export const DEFAULT_POLICY: Policy = {
   vat_policy: { foreign_supplier_domestic_vat_no_rc_hint: "ask" },
   tax_profile: { kleinunternehmer: null, debitoren_kreditoren: null },
+  receipt_intake: { email: null, allowed_senders: [] },
   history: [],
 };
 
@@ -59,9 +62,18 @@ export async function loadPolicy(path = policyFilePath()): Promise<Policy> {
   if (dk !== undefined && dk !== null && !DEBITOREN_KREDITOREN_VALUES.includes(dk)) {
     throw new Error(`Policy-Datei ${path}: tax_profile.debitoren_kreditoren muss "aktiv", "aus" oder null sein, ist "${String(dk)}".`);
   }
+  const intake = parsed.receipt_intake;
+  if (intake !== undefined && intake !== null) {
+    const emailOk = intake.email === null || typeof intake.email === "string";
+    const sendersOk = Array.isArray(intake.allowed_senders) && intake.allowed_senders.every((a) => typeof a === "string");
+    if (!emailOk || !sendersOk) {
+      throw new Error(`Policy-Datei ${path}: receipt_intake braucht email (Text oder null) und allowed_senders (Liste von Texten).`);
+    }
+  }
   return {
     vat_policy: { foreign_supplier_domestic_vat_no_rc_hint: rule ?? "ask" },
     tax_profile: { kleinunternehmer: ku ?? null, debitoren_kreditoren: dk ?? null },
+    receipt_intake: { email: intake?.email ?? null, allowed_senders: intake?.allowed_senders ?? [] },
     history: Array.isArray(parsed.history) ? parsed.history : [],
   };
 }
@@ -79,6 +91,13 @@ const dkText = (dk: DebitorenKreditoren | null) =>
     : dk === "aus"
       ? "Debitoren/Kreditoren aus: es gibt keine Beleg-Buchung, gebucht wird die Zahlung (add_transaction_postings). Der Buchungsvorschlag für gemischte Belege richtet sich danach."
       : "Nicht festgelegt: der Buchungsvorschlag für gemischte Belege entscheidet nichts und beschreibt beide Wege. Den Nutzer fragen (BHB-Einstellung 'Debitoren und Kreditoren aktivieren').";
+
+const intakeText = (intake: Policy["receipt_intake"]) =>
+  intake.email
+    ? `Belege nur an ${intake.email} mailen, nie direkt an die BuchhaltungsButler-Adresse, immer mit explizitem Absenderkonto` +
+      (intake.allowed_senders.length > 0 ? ` aus: ${intake.allowed_senders.join(", ")}` : " (allowed_senders ist leer: den Nutzer nach dem Absenderkonto fragen)") +
+      " und erst nach Bestätigung von Empfänger, Absender, Betreff und Anhang."
+    : "Nicht festgelegt: Eingangsadresse und Absenderkonten beim Nutzer erfragen und mit set_policy festlegen, bevor ein Beleg per Mail verschickt wird.";
 
 const RULE_TEXT: Record<ForeignSupplierRule, string> = {
   ask: "Jeder Fall wird als Entscheidung gemeldet.",
@@ -107,6 +126,8 @@ export function createPolicyTools(): [ToolDef, ToolDef] {
         tax_profile: policy.tax_profile,
         tax_profile_meaning: kuText(policy.tax_profile.kleinunternehmer),
         debitoren_kreditoren_meaning: dkText(policy.tax_profile.debitoren_kreditoren),
+        receipt_intake: { ...policy.receipt_intake, forward_only: true },
+        receipt_intake_meaning: intakeText(policy.receipt_intake),
         allowed_values: {
           foreign_supplier_domestic_vat_no_rc_hint: FOREIGN_SUPPLIER_RULES,
           kleinunternehmer: [true, false, null],
@@ -136,13 +157,31 @@ export function createPolicyTools(): [ToolDef, ToolDef] {
         .nullable()
         .optional()
         .describe("'aktiv' = Debitoren und Kreditoren aktiviert (auch Selektiv/Sammelkonto), 'aus' = nicht aktiviert, null = nicht festgelegt."),
+      receipt_intake_email: z
+        .string()
+        .email()
+        .nullable()
+        .optional()
+        .describe("Eingangsadresse der Firma für Belege per Mail (nicht die BuchhaltungsButler-Adresse selbst); null = nicht festgelegt."),
+      receipt_intake_allowed_senders: z
+        .array(z.string().email())
+        .optional()
+        .describe("Absenderkonten, von denen aus Belege an die Eingangsadresse gesendet werden dürfen. Ersetzt die bisherige Liste."),
       reason: z.string().min(5).describe("Who decided what and why, e.g. 'GF 11.10.2026: wie ausgewiesen buchen, Differenz ca. 12 € je Quartal'."),
       confirm: z.boolean().describe("Must be true: the user confirmed the change."),
     },
     async handler(args) {
       if (args.confirm !== true) throw new Error("set_policy ändert eine Hausregel nur mit confirm: true nach ausdrücklicher Entscheidung des Nutzers.");
-      if (args.foreign_supplier_domestic_vat_no_rc_hint === undefined && args.kleinunternehmer === undefined && args.debitoren_kreditoren === undefined) {
-        throw new Error("set_policy braucht mindestens einen Wert: foreign_supplier_domestic_vat_no_rc_hint, kleinunternehmer oder debitoren_kreditoren.");
+      if (
+        args.foreign_supplier_domestic_vat_no_rc_hint === undefined &&
+        args.kleinunternehmer === undefined &&
+        args.debitoren_kreditoren === undefined &&
+        args.receipt_intake_email === undefined &&
+        args.receipt_intake_allowed_senders === undefined
+      ) {
+        throw new Error(
+          "set_policy braucht mindestens einen Wert: foreign_supplier_domestic_vat_no_rc_hint, kleinunternehmer, debitoren_kreditoren, receipt_intake_email oder receipt_intake_allowed_senders."
+        );
       }
       const path = policyFilePath();
       const before = await loadPolicy(path);
@@ -155,9 +194,18 @@ export function createPolicyTools(): [ToolDef, ToolDef] {
       if (args.kleinunternehmer !== undefined) change.kleinunternehmer = { from: before.tax_profile.kleinunternehmer, to: ku };
       const dk = args.debitoren_kreditoren === undefined ? before.tax_profile.debitoren_kreditoren : args.debitoren_kreditoren;
       if (args.debitoren_kreditoren !== undefined) change.debitoren_kreditoren = { from: before.tax_profile.debitoren_kreditoren, to: dk };
+      const intake = {
+        email: args.receipt_intake_email === undefined ? before.receipt_intake.email : args.receipt_intake_email,
+        allowed_senders: args.receipt_intake_allowed_senders ?? before.receipt_intake.allowed_senders,
+      };
+      if (args.receipt_intake_email !== undefined) change.receipt_intake_email = { from: before.receipt_intake.email, to: intake.email };
+      if (args.receipt_intake_allowed_senders !== undefined) {
+        change.receipt_intake_allowed_senders = { from: before.receipt_intake.allowed_senders, to: intake.allowed_senders };
+      }
       const next: Policy = {
         vat_policy: { foreign_supplier_domestic_vat_no_rc_hint: rule },
         tax_profile: { kleinunternehmer: ku, debitoren_kreditoren: dk },
+        receipt_intake: intake,
         history: [...before.history, { at: new Date().toISOString(), change, reason: args.reason }],
       };
       await mkdir(dirname(path), { recursive: true });
@@ -171,6 +219,8 @@ export function createPolicyTools(): [ToolDef, ToolDef] {
         meaning: RULE_TEXT[rule],
         tax_profile_meaning: kuText(ku),
         debitoren_kreditoren_meaning: dkText(dk),
+        receipt_intake: { ...intake, forward_only: true },
+        receipt_intake_meaning: intakeText(intake),
       });
     },
   });

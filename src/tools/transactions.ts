@@ -57,6 +57,12 @@ export function createTransactionsTools(
         "Case-insensitive substring over to_from, purpose and payment_reference, filtered locally after sweeping all pages of the date window " +
           "(the API filters do not match substrings). The answer states how many transactions were scanned and how many matched. Narrow date_from/date_to."
       ),
+    amount: z
+      .number()
+      .optional()
+      .describe("Exact amount in EUR, sign ignored (37.5 finds 37.50 and -37.50). Applied locally after sweeping all pages of the date window - narrow date_from/date_to."),
+    amount_min: z.number().optional().describe("Lower bound on the absolute amount (inclusive), applied locally like amount."),
+    amount_max: z.number().optional().describe("Upper bound on the absolute amount (inclusive), applied locally like amount."),
     date_since_last_modified: z
       .string()
       .optional()
@@ -89,8 +95,9 @@ export function createTransactionsTools(
     outputSchema: LIST_OUTPUT_SHAPE,
     inputSchema: listShape,
     async handler(args) {
-      const { full, limit, offset, query, with_posting_status, booked, ...filters } = args;
-      if (query === undefined && booked === undefined) {
+      const { full, limit, offset, query, with_posting_status, booked, amount, amount_min, amount_max, ...filters } = args;
+      const amountFilter = amount !== undefined || amount_min !== undefined || amount_max !== undefined;
+      if (query === undefined && booked === undefined && !amountFilter) {
         const result = await client.call<BBListResult>("transactionsGet", {
           ...filters,
           limit: limit ?? 20,
@@ -115,10 +122,28 @@ export function createTransactionsTools(
         if (result.data.length < QUERY_SWEEP_PAGE_SIZE) break;
         if (page === QUERY_SWEEP_MAX_PAGES - 1) truncated = true;
       }
+      // A purely numeric query ("37.50" / "37,50") also matches the amount: the text fields never contain it.
+      const numericQuery = query !== undefined && /^\d+([.,]\d{1,2})?$/.test(query.trim()) ? Number(query.trim().replace(",", ".")) : undefined;
+      const absAmount = (r: Record<string, unknown>) => Math.abs(Number(r.amount));
       let matched =
         query === undefined
           ? all
-          : all.filter((r) => QUERY_FIELDS.some((f) => typeof r[f] === "string" && (r[f] as string).toLowerCase().includes(needle)));
+          : all.filter(
+              (r) =>
+                QUERY_FIELDS.some((f) => typeof r[f] === "string" && (r[f] as string).toLowerCase().includes(needle)) ||
+                (numericQuery !== undefined && Math.abs(absAmount(r) - numericQuery) < 0.005)
+            );
+      if (amountFilter) {
+        matched = matched.filter((r) => {
+          const a = absAmount(r);
+          return (
+            Number.isFinite(a) &&
+            (amount === undefined || Math.abs(a - Math.abs(amount)) < 0.005) &&
+            (amount_min === undefined || a >= amount_min - 0.005) &&
+            (amount_max === undefined || a <= amount_max + 0.005)
+          );
+        });
+      }
       let statusNote: string | undefined;
       let fieldsOut: readonly string[] = SUMMARY_FIELDS;
       if (booked !== undefined || with_posting_status) {

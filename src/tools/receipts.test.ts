@@ -103,6 +103,38 @@ describe("receipts tools", () => {
     ]);
   });
 
+  it("list_receipts filters id_by_customer_from/to locally (exclusive bounds) and does not send them to the API", async () => {
+    const client: BBClient = {
+      call: vi.fn().mockResolvedValue({
+        success: true,
+        rows: 5,
+        data: [receipt("100", "A"), receipt("101", "B"), receipt("102", "C"), receipt("103", "D"), receipt("104", "E")],
+      }),
+    };
+    const [listReceipts] = createReceiptsTools(client);
+
+    const result = await listReceipts.handler({
+      list_direction: "inbound",
+      id_by_customer_from: 100,
+      id_by_customer_to: 104,
+    });
+
+    expect(client.call).toHaveBeenCalledWith("receiptsGet", { list_direction: "inbound", limit: 500, offset: 0 });
+    expect(JSON.parse(result.content[0].text).map((r: { id_by_customer: string }) => r.id_by_customer)).toEqual(["101", "102", "103"]);
+  });
+
+  it("list_receipts order id_by_customer DESC sorts newest first locally and keeps it out of the API call", async () => {
+    const client: BBClient = {
+      call: vi.fn().mockResolvedValue({ success: true, rows: 3, data: [receipt("9", "A"), receipt("10", "B"), receipt("8", "C")] }),
+    };
+    const [listReceipts] = createReceiptsTools(client);
+
+    const result = await listReceipts.handler({ list_direction: "inbound", order: { id_by_customer: "DESC" } });
+
+    expect(client.call).toHaveBeenCalledWith("receiptsGet", expect.not.objectContaining({ order: expect.anything() }));
+    expect(JSON.parse(result.content[0].text).map((r: { id_by_customer: string }) => r.id_by_customer)).toEqual(["10", "9", "8"]);
+  });
+
   it("list_receipts sweeps multiple pages for counterparty and applies limit/offset after filtering", async () => {
     const page0 = Array.from({ length: 500 }, (_, i) => receipt(`p0-${i}`, "ACME Corp"));
     const page1 = [receipt("match-1", "Musterfirma GmbH"), receipt("match-2", "Musterfirma GmbH")];
@@ -470,5 +502,30 @@ describe("list_receipts invoicenumbers", () => {
     expect(rows[0].list_direction).toBe("outbound");
     expect(result.structuredContent?.missing_invoicenumbers).toEqual(["RE-X"]);
     expect(client.call).toHaveBeenCalledTimes(4);
+  });
+});
+
+describe("upload_receipt: file_url", () => {
+  const publicLookup = async () => [{ address: "93.184.216.34" }];
+  const pdf = new Uint8Array(Buffer.from("%PDF-1.4 beispiel"));
+
+  it("downloads the link server-side and uploads the file as base64", async () => {
+    const client = mockClient({ success: true });
+    const fetchMock = vi.fn(async () => new Response(new Blob([pdf as BlobPart])));
+    const upload = createReceiptsTools(client, { fetch: fetchMock as never, lookup: publicLookup }).find((t) => t.name === "upload_receipt")!;
+    await upload.handler({ file_url: "https://beispiel.example/beleg.pdf", type: "invoice inbound" } as never);
+    expect(client.call).toHaveBeenCalledWith(
+      "receiptsUpload",
+      expect.objectContaining({ file: Buffer.from(pdf).toString("base64"), type: "invoice inbound" })
+    );
+    expect((client.call as ReturnType<typeof vi.fn>).mock.calls[0][1]).not.toHaveProperty("file_url");
+  });
+
+  it("needs exactly one of file and file_url", async () => {
+    const client = mockClient({ success: true });
+    const upload = createReceiptsTools(client).find((t) => t.name === "upload_receipt")!;
+    await expect(upload.handler({ type: "invoice inbound" } as never)).rejects.toThrow(/genau eines/);
+    await expect(upload.handler({ file: "QQ==", file_url: "https://beispiel.example/a.pdf", type: "invoice inbound" } as never)).rejects.toThrow(/genau eines/);
+    expect(client.call).not.toHaveBeenCalled();
   });
 });
