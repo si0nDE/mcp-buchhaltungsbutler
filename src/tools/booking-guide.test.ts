@@ -255,6 +255,23 @@ describe("warnings added for documented BHB limits", () => {
   });
 });
 
+// JStG 2026 laut docs/rechtsgrundlagen-steueraenderungen-2025-2028.md, Abschnitt 12a (BT-Drs. 21/9139, nicht verkündet).
+describe("Jahressteuergesetz 2026 (beschlossen, Stand 30.11.2026)", () => {
+  it("iab names EU/EWR permanent establishments with the procedural status", () => {
+    const e = JSON.stringify(findBookingGuide("iab"));
+    expect(e).toMatch(/Betriebsstätten in EU und EWR/);
+    expect(e).toMatch(/BT-Drs\. 21\/9139; Stand 30\.11\.2026 nicht verkündet/);
+  });
+  it("zahlung_buchen warns about the cash payment deduction ban from 10.07.2027", () => {
+    const e = JSON.stringify(findBookingGuide("zahlung_buchen"));
+    expect(e).toMatch(/Barzahlungen über 10\.000 €/);
+    expect(e).toMatch(/\(EU\) 2024\/1624, Art\. 80/);
+    expect(e).toMatch(/nach dem 09\.07\.2027/);
+    expect(e).toMatch(/§ 4 Abs\. 5 Satz 1 Nr\. 14 EStG neu/);
+    expect(e).toMatch(/nicht verkündet/);
+  });
+});
+
 // Rechtsstand laut docs/rechtsgrundlagen-steueraenderungen-2025-2028.md (amtliche Texte gelesen am 09.11.2026).
 describe("Rechtsstand 09.11.2026", () => {
   it("uses the 750 € limit for the Gesamtdifferenz (§ 25a Abs. 4 Satz 2 UStG), not the old 500 €", () => {

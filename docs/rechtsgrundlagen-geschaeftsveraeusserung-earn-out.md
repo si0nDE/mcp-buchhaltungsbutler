@@ -189,6 +189,26 @@ Folgen:
 - Behält der Erwerber vom Earn-Out Beträge ein (Gegenforderungen, Provision), ist trotzdem der Bruttobetrag Einnahme und der Abzug eine
   eigene Ausgabe oder Verrechnung.
 
+### 3.2a Neuregelung für Veräußerungen ab 2027 (beschlossen, Stand 30.11.2026 nicht verkündet)
+
+Der Bundestag hat mit dem Jahressteuergesetz 2026 am 12.11.2026 einen neuen § 16 Abs. 2 Satz 4 EStG beschlossen (BT-Drs. 21/9139,
+Art. 3 Nr. 8): Von einer aufschiebenden Bedingung abhängige Teile des Veräußerungspreises sind "unabhängig vom Zeitpunkt des Eintritts
+der aufschiebenden Bedingung im Veranlagungszeitraum zu berücksichtigen, in dem die Veräußerung stattgefunden hat"; § 233a Abs. 2a AO
+gilt (rückwirkendes Ereignis, Zinslauf erst nach dem Jahr des Bedingungseintritts). Gleiches für Anteile an Kapitalgesellschaften in
+§ 17 Abs. 2 Satz 7 EStG. Anwendung erstmals für Veräußerungen nach dem 31.12.2026 (§ 52 Abs. 25a EStG neu). Die Begründung richtet sich
+ausdrücklich gegen BFH IV R 9/21 und nennt als Folge, dass Earn-Outs dann in Freibetrag (§ 16 Abs. 4) und Tarifermäßigung (§ 34)
+einbezogen werden. Zustimmung des Bundesrats und Verkündung stehen aus; Einzelheiten und Quellen in
+`docs/rechtsgrundlagen-steueraenderungen-2025-2028.md`, Abschnitt 12a.
+
+Folgen, sobald verkündet (A):
+
+- Veräußerung bis 31.12.2026: unverändert Abschnitt 3.2 (Zufluss, laufend, ohne §§ 16 Abs. 4, 34 EStG).
+- Veräußerung ab 01.01.2027: Earn-Out gehört zum Veräußerungsgewinn des Veräußerungsjahres; dessen Bescheid wird bei jedem
+  Bedingungseintritt geändert. Gebucht wird in BHB weiter beim Zufluss, aber nicht als laufender Gewinn des Zuflussjahres.
+- Freiberufler (§ 18 Abs. 3 Satz 2 EStG verweist auf § 16 Abs. 2 bis 4) und Land- und Forstwirte (§ 14 Satz 2 EStG) sind mit erfasst.
+- Keine Wirkung auf Zahlungen, die kein Veräußerungspreis sind (Gegenfall 2.2a, Provision für eine steuerpflichtige Leistung) und auf
+  die Umsatzsteuer.
+
 ### 3.3 Gewerbesteuer
 
 Für die Gewerbesteuer sind § 16 Abs. 1 Satz 1 Nr. 1, Abs. 3 Satz 1 EStG (Veräußerung oder Aufgabe des Betriebs, auch Teilbetrieb) und

@@ -133,6 +133,38 @@ Gelesen am 09.11.2026: § 19 UStG im Volltext (`gesetze-im-internet.de`), BMF 18
 - Stand im Konnektor: Die Anlagenverwaltung ist UI-only; der Leitfaden (`anlagen`, `anlagen_browser`) erklärt den Weg in der Oberfläche. Die AfA-Methode wählt der Nutzer dort.
 - Folge: Optional ein Satz im Leitfaden-Thema `anlagen`: Für Anschaffungen vom 01.07.2025 bis 31.12.2027 ist die degressive AfA bis 30 % wählbar; ob BHBs Anlagenverwaltung degressiv anbietet, ist nicht geprüft (U).
 
+## 12a. Jahressteuergesetz 2026: beschlossen, nicht verkündet (Stand 30.11.2026)
+
+Gelesen am 30.11.2026: Beschlussempfehlung und Bericht des Finanzausschusses, BT-Drs. 21/9139 vom 11.11.2026 (`dserver.bundestag.de`, Vorabfassung, nicht die lektorierte Fassung), Beschlusstext und Begründung zu den unten genannten Nummern; Beratungsvorgänge des Bundesrats 447/26 und 693/26 (`bundesrat.de`); §§ 14, 16 Abs. 2 und 18 Abs. 3 EStG in der geltenden Fassung (`gesetze-im-internet.de`).
+
+- Verfahrensstand (V): Bundestag hat am 12.11.2026 in der Fassung der Beschlussempfehlung beschlossen. Im Bundesrat als 693/26 am 27.11.2026 dem Finanzausschuss zugewiesen, noch keine Plenarberatung. Das Gesetz ist **nicht verkündet** und damit kein geltendes Recht. Die Paragrafenangaben unten sind die des Beschlusses; die BGBl.-Fundstelle fehlt noch. Nach der Verkündung am BGBl.-Text prüfen und diesen Abschnitt aktualisieren.
+
+### Earn-Out: Rückbeziehung auf das Jahr der Veräußerung (§ 16 Abs. 2 Satz 4, § 17 Abs. 2 Satz 7 EStG neu)
+
+- Wortlaut (V, Art. 3 Nr. 8 des Beschlusses): "Vom Eintritt einer aufschiebenden Bedingung abhängige Bestandteile des Veräußerungspreises im Sinne des Satzes 1 sind unabhängig vom Zeitpunkt des Eintritts der aufschiebenden Bedingung im Veranlagungszeitraum zu berücksichtigen, in dem die Veräußerung stattgefunden hat; § 233a Absatz 2a der Abgabenordnung ist anzuwenden." Gleichlautend als § 17 Abs. 2 Satz 7 für Anteile an Kapitalgesellschaften (Nr. 9).
+- Anwendung (V, § 52 Abs. 25a und Abs. 25b Satz 3 EStG neu): erstmals für Veräußerungen im Sinne von § 16 Abs. 1 bzw. § 17 Abs. 1 "nach dem 31. Dezember 2026". Für Veräußerungen bis 31.12.2026 bleibt es bei der Zuflussbesteuerung nach BFH IV R 9/21.
+- Begründung (V, S. 137 f.): Ausdrücklich gegen BFH 09.11.2023, IV R 9/21. Ziel: Besteuerungslücken bei Wegzug vermeiden; zugleich wird die Zahlung bei Freibetrag (§§ 16, 17) und Tarifermäßigung (§ 34) einbezogen. Halbsatz 2 macht den Bedingungseintritt zum rückwirkenden Ereignis, der Zinslauf beginnt erst nach Ablauf des Jahres des Eintritts. Die Anwendungsregel dient dem Vertrauensschutz, weil die Rückbeziehung den Freibetrag nach § 16 Abs. 4 abschmelzen oder entfallen lassen kann.
+- Reichweite (A): Freiberufler über § 18 Abs. 3 Satz 2 EStG ("§ 16 ... Absatz 2 bis 4 gilt entsprechend", V) und Land- und Forstwirte über § 14 Satz 2 EStG ("§ 16 gilt entsprechend", V) sind mit erfasst. Nicht erfasst sind Zahlungen, die kein Veräußerungspreis sind, etwa die Provision für die Überleitung eines Kundenstamms als steuerpflichtige Leistung (Gegenfall in `docs/rechtsgrundlagen-geschaeftsveraeusserung-earn-out.md`, 2.2a): sie bleiben laufende Einnahmen. Ob und wie die Regel bei Körperschaften wirkt (Veräußerungsgewinn ist dort laufender Gewinn), ist nicht geprüft (U).
+- Folge für die Buchhaltung (A): In BHB wird die Zahlung weiterhin bei Eingang gebucht; steuerlich gehört sie in die Erklärung des Veräußerungsjahres, dessen Bescheid geändert wird. In der Steuerschätzung des Zuflussjahres darf sie nicht als laufender Gewinn stehen. Nicht gewerbesteuerbar bleibt sie bei natürlichen Personen wie bisher (R 7.1 Abs. 3 GewStR, unverändert).
+- Stand im Konnektor: Leitfaden `geschaeftsveraeusserung` und `bhb-systematik.ts` nannten nur die Zuflussbesteuerung. Folge: nach Veräußerungsdatum unterscheiden, mit dem Hinweis auf den Verfahrensstand. Die offene Hausregel `tax_profile.geschaeftsveraeusserung` für `get_tax_position` muss das Datum der Veräußerung tragen.
+
+### Betriebsausgaben-Abzugsverbot für Barzahlungen (§ 4 Abs. 5 Satz 1 Nr. 14, § 9 Abs. 5 EStG neu)
+
+- Inhalt (V, Begründung S. 136): Kein Abzug als Betriebsausgabe oder Werbungskosten, wenn Aufwendungen bar beglichen werden und dabei gegen die Barzahlungsobergrenze von 10 000 € nach Art. 80 Abs. 1 der Verordnung (EU) 2024/1624 verstoßen wird; das gilt auch, wenn die Zahlung in mehreren Vorgängen erfolgt, zwischen denen eine Verbindung zu bestehen scheint.
+- Anwendung (V, § 52 Abs. 6 Satz 14 EStG neu): Barzahlungen, die nach dem 09.07.2027 ausgeführt werden (die EU-Obergrenze gilt ab 10.07.2027).
+- Wortlaut (V, Art. 3 Nr. 2 Buchst. c bb des Beschlusses): neue Nr. 14 in § 4 Abs. 5 Satz 1 EStG: "Aufwendungen entgegen Artikel 80 Absatz 1 der Verordnung (EU) 2024/1624 in der Fassung vom 31. Mai 2024." Die Grenze von 10 000 € steht nicht im EStG, sondern in der Verordnung; deren Text wurde nicht gelesen (U, Betrag laut Begründung).
+- Folge: Hinweis im Leitfaden `zahlung_buchen`. Eine Prüfung in den Buchungstools (Kassenzahlung ab 10 000 € auf Aufwand) ist möglich, aber erst nach Verkündung und vor Juli 2027 sinnvoll; BHB kennzeichnet Kassenkonten in der API nicht verlässlich (nicht geprüft, U).
+
+### Investitionsabzugsbetrag für EU/EWR-Betriebsstätten (§ 7g Abs. 1, 4, 6 EStG neu)
+
+- Inhalt (V, Begründung S. 137): Begünstigt sind auch Wirtschaftsgüter, die einer Betriebsstätte in einem Mitgliedstaat der EU oder des EWR zuzuordnen sind; die Überführung aus einer inländischen in eine EU/EWR-Betriebsstätte innerhalb des Verbleibens- und Nutzungszeitraums ist unschädlich. Herabsetzung nach § 7g Abs. 2 Satz 3 und Sonderabschreibung nur, soweit das Wirtschaftsgut dem deutschen Steuerrecht unterliegt.
+- Anwendung (V, § 52 Abs. 16 EStG neu, laut Begründung S. 142): alle IAB, die verfahrensrechtlich noch hinzugerechnet werden können, und alle Wirtschaftsgüter mit noch laufendem Verbleibens- und Nutzungszeitraum.
+- Folge: Satz im Leitfaden `iab` ("inländische Betriebsstätte") um den Hinweis ergänzen.
+
+### Weitere Punkte des Beschlusses ohne Bezug zum Konnektor (nur gesichtet)
+
+Vorbehaltsnießbrauch bei Betriebsübertragung (§ 6 Abs. 3 Satz 4), Ablösung von Nießbrauch (§ 22 Nr. 6), § 23 bei Scheidung, § 34a, § 3b-Grundlohn, § 35c, Freistellungsbescheinigung (§ 48b), § 41c, § 8c KStG, AStG, § 9 Nr. 7 GewStG, § 6 Abs. 3a UStG, § 4 Nr. 8 UStG (Kreditverwaltung ab 01.07.2029), ErbStG-Anzeigen, § 29c AO, § 172 Abs. 1 Satz 3 AO, KStTG.
+
 ## 12. Aus den Rundschreiben nicht geprüft (U)
 
 Nicht am Primärtext gelesen, für den Konnektor nachrangig: BFH XI R 17/22 (Vorsteuer bei verspätetem Rechnungserhalt), FG Nürnberg 2 K 1246/22 zu § 27 Abs. 19 UStG (Altfälle Bauträger), Meldepflicht für elektronische Kassensysteme (§ 146a AO), BMF-Schreiben zum Vorsteuerabzug bei nichtwirtschaftlichem Bereich (III C 2 - S-7316/00022/007/023), Vorsteuer-Vergütungsverfahren ab 2026, Erwerbsschwelle 12 500 € beim innergemeinschaftlichen Erwerb (§ 1a Abs. 3 UStG), Jahressteuergesetz 2026 (Entwurf), Grundfreibetrag und Tarif 2027.
@@ -153,6 +185,7 @@ Die Live-Spezifikation (`app.buchhaltungsbutler.de/docs/api/v1.de.json`, abgeruf
 | API-Spezifikation: 3 neue Endpunkte (`/settings/delete/*`) | lokale Kopie veraltet | niedrig |
 | Aufbewahrung, UStVA-Schwellen, degressive AfA | optionale Hinweise | niedrig |
 | ESt-Tarif 2026, Soli, GewSt-Messzahl/Freibetrag, § 35 Faktor 4 | stimmen | keine |
+| JStG 2026 (12a): Earn-Out ab Veräußerungen 2027 im Veräußerungsjahr, Barzahlungs-Abzugsverbot ab 10.07.2027, IAB EU/EWR | beschlossen, nicht verkündet; Leitfaden nannte nur Zuflussbesteuerung | mittel, nach Verkündung am BGBl. prüfen |
 
 ## Umsetzungsstand 09.11.2026
 
@@ -172,3 +205,13 @@ Offen:
 - Einkommensteuertarif 2027: geprüft (Abschnitt 6). Geltend ist weiter der Tarif 2026; das Einkommensteuerreformgesetz 2027 ist nur Entwurf. Die Warnung in `get_tax_position` für 2027 nennt diesen Stand (umgesetzt 09.11.2026). Offen: nach Verkündung den Wortlaut aus dem BGBl. übernehmen (sechste Tarifzone).
 - Warnung aus den Zahlungseingängen, wenn ein Kleinunternehmer die Grenze erreicht (bewusst nicht umgesetzt: ohne Herausrechnung von Hilfsumsätzen und Anlagenverkäufen nur ein grober Hinweis).
 - Tools für die drei neuen Lösch-Endpunkte (nur auf Wunsch; sie löschen Stammdaten).
+
+## Umsetzungsstand 30.11.2026 (Abschnitt 12a)
+
+Umgesetzt, nur Texte, keine Rechenlogik (das Gesetz ist nicht verkündet):
+
+- Leitfaden `geschaeftsveraeusserung` und `bhb-systematik.ts`: Earn-Out nach Veräußerungsdatum unterschieden (bis 31.12.2026 Zufluss nach BFH IV R 9/21, danach Veräußerungsjahr nach § 16 Abs. 2 Satz 4 EStG neu, sobald verkündet), Hinweis auf Freiberufler und Land- und Forstwirtschaft.
+- Leitfaden `iab`: EU/EWR-Betriebsstätten. Leitfaden `zahlung_buchen`: Barzahlungs-Abzugsverbot ab 10.07.2027.
+- Vermerk `docs/rechtsgrundlagen-geschaeftsveraeusserung-earn-out.md`, Abschnitt 3.2a.
+
+Offen: nach Verkündung Fundstelle und Wortlaut am BGBl. prüfen, "beschlossen" in den Texten durch die Fundstelle ersetzen; Hausregel für `get_tax_position` mit Veräußerungsdatum; optional Warnung bei Kassenzahlungen ab 10 000 € auf Aufwandskonten (vor Juli 2027).

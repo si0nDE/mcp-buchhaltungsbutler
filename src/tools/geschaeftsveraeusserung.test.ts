@@ -41,6 +41,23 @@ describe("Leitfaden-Thema geschaeftsveraeusserung", () => {
   it("steht in den Server-Anweisungen", () => {
     expect(SERVER_INSTRUCTIONS).toMatch(/geschaeftsveraeusserung/);
   });
+  // JStG 2026, BT-Drs. 21/9139 (beschlossen 12.11.2026, Stand 30.11.2026 nicht verkündet).
+  it("unterscheidet den Earn-Out nach Veräußerungsdatum und nennt den Verfahrensstand", () => {
+    expect(e).toMatch(/Veräußerung bis 31\.12\.2026: erst bei Zufluss/);
+    expect(e).toMatch(/Veräußerung ab 01\.01\.2027/);
+    expect(e).toMatch(/§ 16 Abs\. 2 Satz 4 EStG/);
+    expect(e).toMatch(/BT-Drs\. 21\/9139/);
+    expect(e).toMatch(/Bundesrat und Verkündung stehen aus/);
+    expect(e).toMatch(/§ 18 Abs\. 3/);
+    expect(e).toMatch(/§ 17 Abs\. 2 Satz 7/);
+    expect(e).toMatch(/kein Veräußerungspreis: laufende Betriebseinnahmen/);
+    expect(e).toMatch(/get_tax_position\) unterscheidet das nicht/);
+  });
+  it("Server-Anweisungen nennen beide Zeiträume", () => {
+    expect(SERVER_INSTRUCTIONS).toMatch(/sale up to 31\.12\.2026 are income tax at Zufluss/);
+    expect(SERVER_INSTRUCTIONS).toMatch(/not yet promulgated/);
+    expect(SERVER_INSTRUCTIONS).not.toMatch(/at Zufluss without §§ 16, 34 EStG either way/);
+  });
 });
 
 describe("geschaeftsveraeusserungPostingWarnings", () => {
