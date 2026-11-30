@@ -317,10 +317,15 @@ describe("Rechtsstand 09.11.2026", () => {
     expect(e).not.toMatch(/Sonderabschreibung von 20 %/);
     expect(e).toMatch(/200\.000 €/);
     expect(e).toMatch(/je Betrieb/);
+    expect(e).toMatch(/BMF Rn\. 10, 13 und 15/);
+    expect(e).toMatch(/§ 9b Abs\. 1 EStG/);
     expect(e).toMatch(/vermietet/);
     expect(e).toMatch(/mindestens 90 %/);
     expect(e).toMatch(/nicht benannt/);
     expect(e).toMatch(/0,15 % je Monat.*1,8 %/);
+    expect(e).toMatch(/Art\. 97 § 36 Abs\. 3 Nr\. 7 EGAO/);
+    expect(e).toMatch(/2023 nach 18 und für 2024 nach 17 Monaten/);
+    expect(e).not.toMatch(/Karenzzeiten.*nicht geprüft/);
     expect(e).toMatch(/6 %.*überholt/);
     expect(e).toMatch(/Körperschaften/);
     expect(e).toMatch(/get_booking_guide photovoltaik/);
@@ -344,6 +349,16 @@ describe("Rechtsstand 09.11.2026", () => {
     expect(e).toMatch(/Vermietung.*Regelsteuersatz/);
     expect(e).toMatch(/0_none/);
     expect(e).toMatch(/nicht geprüft/);
+    expect(e).toMatch(/Betriebsausgabenabzug in Veranlagungszeiträumen vor 2022 bleibt unberührt/);
+    expect(e).toMatch(/7 K 105\/24 E.*X R 30\/24/);
+    expect(e).toMatch(/13 K 794\/25 E/);
+    expect(e).toMatch(/keinen eigenen Steuerschlüssel für 0 %/);
+    expect(e).toMatch(/H 7\.4 EStH/);
+    expect(e).toMatch(/Kz 87 \(Zeile 15\)/);
+    expect(e).toMatch(/8290/);
+    expect(e).toMatch(/X R 2\/25/);
+    expect(e).toMatch(/H 4\.8 EStH/);
+    expect(e).toMatch(/seit 01\.01\.2025 nicht mehr an/);
   });
 
   it("the photovoltaik topic is findable from the get_booking_guide description", () => {

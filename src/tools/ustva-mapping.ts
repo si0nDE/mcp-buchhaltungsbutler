@@ -154,6 +154,29 @@ export function lookupUstVa(q: { account?: number; kennziffer?: number; search?:
   return out;
 }
 
+// Abweichungen von BHBs Zuordnung zum amtlichen Vordruck und zur Anleitung der USt-VA 2026 (BMF 29.12.2025,
+// III C 3 - S 7344/00039/007/036), am 30.11.2026 gegen BHBs Hilfeartikel gelesen (docs/rechtsgrundlagen-iab-photovoltaik.md,
+// Abschnitt 7). Die Tabelle oben bleibt BHBs Zuordnung; ob BHB in der USt-VA tatsächlich so meldet, ist nicht geprüft.
+const IGE_KZ90_ABWEICHUNG =
+  "Abweichung vom amtlichen Vordruck 2026: BHBs Artikel ordnet 3550 (SKR04 5550) \u201eSteuerfreier innergemeinschaftlicher Erwerb\u201c " +
+  "der Kz 90 zu. Im Vordruck 2026 ist Kz 90 der steuerpflichtige innergemeinschaftliche Erwerb zum Steuersatz von 0 % " +
+  "(§ 12 Abs. 3 UStG, Photovoltaik, Zeile 27); steuerfreie innergemeinschaftliche Erwerbe nach §§ 4b, 25c UStG gehören in Kz 91. " +
+  "Ob BHB tatsächlich in Kz 90 meldet, ist nicht geprüft: vor der Übermittlung die USt-VA-Vorschau prüfen, im Zweifel den Steuerberater fragen.";
+const NULLSTEUERSATZ_KZ87 =
+  "Umsätze und erhaltene Anzahlungen zum Steuersatz von 0 % (§ 12 Abs. 3 UStG, Photovoltaik) gehören laut Vordruck 2026 in " +
+  "Kz 87 (Zeile 15). BHBs Artikel ordnet der Kz 87 kein Konto zu; der SKR03 hat 8290 \u201eUmsätze / Erlöse 0%\u201c und 1714 " +
+  "\u201eErhaltene Anzahlungen 0% USt.\u201c. Ob eine Buchung darauf in Kz 87 erscheint, ist nicht geprüft: in der USt-VA-Vorschau " +
+  "prüfen (get_booking_guide photovoltaik).";
+
+export function amtlicheKennzifferHinweis(q: { account?: number; kennziffer?: number; search?: string }): string | undefined {
+  const ige = (q.account !== undefined && [3550, 5550].includes(q.account)) ||
+    (q.kennziffer !== undefined && [90, 91].includes(q.kennziffer)) ||
+    (q.search !== undefined && lookupUstVa({ search: q.search }).some((t) => t.skr03 === 3550));
+  if (ige) return IGE_KZ90_ABWEICHUNG;
+  if ((q.account !== undefined && [8290, 1714].includes(q.account)) || q.kennziffer === 87) return NULLSTEUERSATZ_KZ87;
+  return undefined;
+}
+
 export function createUstVaTools(): [ToolDef] {
   const getUstVaPosition = defineTool({
     name: "get_ustva_position",
@@ -166,7 +189,9 @@ export function createUstVaTools(): [ToolDef] {
       "(Umsatz aus der Steuer zurückgerechnet und abgerundet), unabhängig vom Konto. Eine Nummer kann in beiden " +
       "Kontenrahmen vorkommen: das Feld treffer zeigt, welche Spalte passte. Die Zuordnung eines Kontos zu einer " +
       "Kennziffer lässt sich in BuchhaltungsButler nicht ändern. Quelle: BHB-Artikel zur Zuordnung (Stand der " +
-      "Wissensdatenbank, ab Veranlagungszeitraum 2019); im Zweifel die USt-VA-Vorschau in der Oberfläche prüfen.",
+      "Wissensdatenbank, ab Veranlagungszeitraum 2019); im Zweifel die USt-VA-Vorschau in der Oberfläche prüfen. Bekannte " +
+      "Abweichungen vom amtlichen Vordruck 2026 (Kz 87 für Umsätze zu 0 %, Kz 90/91 beim innergemeinschaftlichen Erwerb) meldet " +
+      "das Feld amtlicher_vordruck.",
     annotations: { readOnlyHint: true, destructiveHint: false },
     outputSchema: OBJECT_OUTPUT_SHAPE,
     inputSchema: {
@@ -179,8 +204,10 @@ export function createUstVaTools(): [ToolDef] {
       if (given.length > 1) throw new Error("Nur eines von account, kennziffer oder search angeben.");
       if (given.length === 0) return ok({ nach_steuerschluessel: UST_VA_BY_RATE });
       const treffer = lookupUstVa(args);
+      const amtlich = amtlicheKennzifferHinweis(args);
       return ok({
         treffer,
+        ...(amtlich ? { amtlicher_vordruck: amtlich } : {}),
         ...(treffer.length === 0
           ? {
               hinweis:
