@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { BBClient } from "../bb-client/client.js";
-import { CHECKLIST, TASK_IDS, createClosingCockpitTools } from "./closing-cockpit.js";
+import { CHECKLIST, CHECKLIST_DEBITOREN, TASK_IDS, TASK_IDS_DEBITOREN, createClosingCockpitTools } from "./closing-cockpit.js";
 import { DEFAULT_POLICY, type Policy } from "./policy.js";
 import { findBookingGuide } from "./booking-guide.js";
 
@@ -23,17 +23,20 @@ const P = (over: Record<string, unknown>) => ({
 });
 
 function setup(
-  data: { transactions?: unknown[]; postings?: unknown[]; accounts?: unknown[]; receipts?: unknown[]; outboundReceipts?: unknown[]; byAccount?: Record<string, unknown[]> },
+  data: { transactions?: unknown[]; postings?: unknown[]; accounts?: unknown[]; receipts?: unknown[]; outboundReceipts?: unknown[]; byAccount?: Record<string, unknown[]>; chart?: unknown[]; unpaidInbound?: unknown[]; unpaidOutbound?: unknown[]; debtors?: unknown[] },
   dk: "aktiv" | "aus" | null = "aus"
 ) {
   const call = vi.fn((key: string, params: Record<string, unknown>) => {
+    if (key === "receiptsGet" && params.payment_status === "unpaid")
+      return Promise.resolve({ data: params.list_direction === "inbound" ? (data.unpaidInbound ?? []) : (data.unpaidOutbound ?? []) });
+    if (key === "settingsGetDebtors") return Promise.resolve({ data: data.debtors ?? [] });
     if (key === "receiptsGet") return Promise.resolve({ data: params.list_direction === "inbound" ? (data.receipts ?? []) : (data.outboundReceipts ?? []) });
     if (key === "transactionsGet") {
       if (params.account !== undefined) return Promise.resolve({ data: data.byAccount?.[String(params.account)] ?? [] });
       return Promise.resolve({ data: data.transactions ?? [] });
     }
     if (key === "postingsGet") return Promise.resolve({ data: data.postings ?? [] });
-    if (key === "settingsGetPostingaccounts") return Promise.resolve({ data: [] });
+    if (key === "settingsGetPostingaccounts") return Promise.resolve({ data: data.chart ?? [] });
     if (key === "accountsGet") return Promise.resolve({ data: data.accounts ?? [] });
     throw new Error(`unexpected call ${key}`);
   });
@@ -43,7 +46,18 @@ function setup(
 
 const find = (out: ReturnType<typeof parse>, id: string) => out.abschnitte.flatMap((s: { aufgaben: Array<{ id: string }> }) => s.aufgaben).find((a: { id: string }) => a.id === id);
 
+// Zahlung 1 über 100 €, vollständig gebucht.
+const BOOKED = P({ amount: "100.00", transaction_id_by_customer: "1", date: "2026-10-12 00:00:00", debit_postingaccount_number: "1200", credit_postingaccount_number: "8400" });
+
 describe("catalog", () => {
+  it("has the 12 sections and 60 tasks of the variant with Debitoren/Kreditoren", () => {
+    expect(CHECKLIST_DEBITOREN.map((s) => s.nr)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    expect(CHECKLIST_DEBITOREN.map((s) => s.aufgaben.length)).toEqual([5, 3, 6, 7, 7, 4, 4, 2, 6, 4, 5, 7]);
+    expect(new Set(TASK_IDS_DEBITOREN).size).toBe(60);
+    expect(TASK_IDS_DEBITOREN.filter((id) => !TASK_IDS.includes(id))).toEqual(["C1–C7", "C2", "C3", "C4", "C6", "C7", "B6", "B1–B7", "B3", "B4", "B5", "B7", "B8"]);
+    expect(TASK_IDS.filter((id) => !TASK_IDS_DEBITOREN.includes(id))).toEqual(["X1", "X3", "X7", "X9", "X4", "X5", "X6"]);
+  });
+
   it("has the 11 sections and 54 uniquely named tasks of the Abschluss-Cockpit", () => {
     expect(CHECKLIST).toHaveLength(11);
     expect(TASK_IDS).toHaveLength(54);
@@ -82,11 +96,13 @@ describe("get_closing_checklist", () => {
   });
 
   it("is ready for Festschreiben when all automatic checks pass, but still leaves the submission to the user", async () => {
-    const { tool } = setup({ accounts, byAccount: { "1200": [TX(1, "100.00")] }, transactions: [TX(1, "100.00")], postings: [P({ transaction_id_by_customer: "1", fixed: "0" })] });
+    const { tool } = setup({ accounts, byAccount: { "1200": [TX(1, "100.00")] }, transactions: [TX(1, "100.00")], postings: [BOOKED] });
     const out = parse(await tool.handler({ ...RANGE, statement_balances: { "1200": 100 } }));
     expect(find(out, "D1").status).toBe("geprueft_ok");
     expect(find(out, "E2").status).toBe("geprueft_ok");
-    expect(find(out, "A3").status).toBe("geprueft_ok");
+    expect(find(out, "J0").status).toBe("geprueft_ok");
+    // Kein Beleg im Monat: nichts geprüft, also auch nicht "ok"; das sperrt aber nicht.
+    expect(find(out, "A3").status).toBe("keine_daten");
     expect(find(out, "I2-5").status).toBe("nur_oberflaeche");
     expect(out.bereit_fuer_festschreibung).toBe(true);
     expect(out.nur_nutzer.join(" ")).toMatch(/Voranmeldung/);
@@ -138,7 +154,8 @@ describe("get_closing_checklist", () => {
   it("keeps the Bilanz tasks open and warns when debitoren_kreditoren is not set", async () => {
     const { tool } = setup({ accounts, byAccount: { "1200": [] } }, null);
     const out = parse(await tool.handler(RANGE));
-    expect(find(out, "H0").status).toBe("offen");
+    expect(find(out, "H1").status).toBe("offen");
+    expect(find(out, "H0").status).toBe("geprueft_ok");
     expect(out.gruende_gegen_festschreibung.join(" ")).toMatch(/debitoren_kreditoren nicht gesetzt/);
   });
 
@@ -147,7 +164,7 @@ describe("get_closing_checklist", () => {
     const out = parse(await tool.handler({ ...RANGE, hidden_tasks: ["A5"], conditions: ["eu"] }));
     expect(find(out, "A5").status).toBe("ausgeblendet");
     expect(find(out, "F2").status).toBe("nicht_zutreffend");
-    expect(find(out, "I2-2").status).toBe("offen");
+    expect(find(out, "I2-2").status).toBe("keine_daten");
     expect(find(out, "I2-3").status).toBe("nicht_zutreffend");
   });
 
@@ -157,5 +174,68 @@ describe("get_closing_checklist", () => {
     const out = parse(await tool.handler({ ...RANGE, statement_balances: { "1200": 0 } }));
     expect(out.bereit_fuer_festschreibung).toBe(false);
     expect(out.gruende_gegen_festschreibung.join(" ")).toMatch(/Seitenlimit/);
+  });
+
+  it("picks the variant from the house rule and lets checklist override it", async () => {
+    const aktiv = parse(await setup({ accounts }, "aktiv").tool.handler(RANGE));
+    expect(aktiv.fassung).toEqual({ checklist: "mit_debitoren", aufgaben: 60 });
+    const aus = parse(await setup({ accounts }, "aus").tool.handler(RANGE));
+    expect(aus.fassung).toEqual({ checklist: "ohne_debitoren", aufgaben: 54 });
+    const forced = parse(await setup({ accounts }, null).tool.handler({ ...RANGE, checklist: "mit_debitoren" }));
+    expect(forced.fassung.aufgaben).toBe(60);
+  });
+
+  it("never reports an empty month as checked, and blocks until the user confirms it", async () => {
+    const { tool } = setup({ accounts });
+    const args = { ...RANGE, statement_balances: { "1200": 0 } };
+    const out = parse(await tool.handler(args));
+    for (const id of ["A2", "A3", "X1", "X7", "D1", "J4", "I2-4", "I2-5"]) expect(find(out, id).status, id).not.toBe("geprueft_ok");
+    expect(out.ohne_daten).toEqual(expect.arrayContaining(["A3", "D1", "I2-5"]));
+    expect(out.bereit_fuer_festschreibung).toBe(false);
+    expect(out.gruende_gegen_festschreibung.join(" ")).toMatch(/Keine Daten.*D1, I2-5/);
+    const confirmed = parse(await tool.handler({ ...args, confirm_empty_month: true }));
+    expect(confirmed.bereit_fuer_festschreibung).toBe(true);
+    expect(find(confirmed, "D1").status).toBe("keine_daten");
+  });
+
+  it("J0 fails when a payment is missing from the booked balance although E2 matches the statement", async () => {
+    // Zahlung aus dem Vormonat: D1 sieht sie nicht, der gebuchte Saldo schon.
+    const old = { ...TX(2, "-30.00"), booking_date: "2026-09-02" };
+    const { tool } = setup({ accounts, byAccount: { "1200": [TX(1, "100.00"), old] }, transactions: [TX(1, "100.00")], postings: [BOOKED] });
+    const out = parse(await tool.handler({ ...RANGE, statement_balances: { "1200": 70 } }));
+    expect(find(out, "E2").status).toBe("geprueft_ok");
+    expect(find(out, "D1").status).toBe("geprueft_ok");
+    expect(find(out, "J0").status).toBe("auffaellig");
+    expect(out.konten[0]).toMatchObject({ zahlungen_im_jahr: 70, gebucht_im_jahr: 100, nicht_gebucht: -30 });
+    expect(out.bereit_fuer_festschreibung).toBe(false);
+  });
+
+  it("J0 ignores a balance carried forward by a free posting and payments of earlier years", async () => {
+    const lastYear = { ...TX(3, "500.00"), booking_date: "2025-06-01" };
+    const vortrag = P({ amount: "500.00", date: "2026-01-01", debit_postingaccount_number: "1200", credit_postingaccount_number: "9000" });
+    const { tool } = setup({ accounts, byAccount: { "1200": [lastYear, TX(1, "100.00")] }, transactions: [TX(1, "100.00")], postings: [vortrag, BOOKED] });
+    const out = parse(await tool.handler({ ...RANGE, statement_balances: { "1200": 600 } }));
+    expect(find(out, "J0").status).toBe("geprueft_ok");
+  });
+
+  it("lists findings of the additional checks in zu_klaeren without blocking Festschreiben", async () => {
+    const overdue = { id_by_customer: "8", type: "invoice outbound", date: "2026-09-01", due_date: "2026-09-15", counterparty: "Kunde", invoicenumber: "A-1", amount: "20.00" };
+    const { tool } = setup(
+      { accounts, byAccount: { "1200": [TX(1, "100.00")] }, transactions: [TX(1, "100.00")], postings: [BOOKED], unpaidOutbound: [overdue] },
+      "aktiv"
+    );
+    const out = parse(await tool.handler({ ...RANGE, statement_balances: { "1200": 100 } }));
+    expect(out.zu_klaeren).toEqual(["C6", "H0"]);
+    expect(find(out, "B7").status).toBe("geprueft_ok");
+    expect(find(out, "C6").detail.ueberfaellig.liste[0]).toMatchObject({ nummer: "A-1", tage_ueberfaellig: 46 });
+    expect(out.bereit_fuer_festschreibung).toBe(true);
+    // Von Hand zu beurteilende Aufgaben bleiben offen, auch wenn alles andere stimmt.
+    expect(out.vom_nutzer_zu_bestaetigen).toEqual(expect.arrayContaining(["A1", "C2", "C3", "B3", "B5", "J5"]));
+  });
+
+  it("does not query open items for EÜR", async () => {
+    const { tool, call } = setup({ accounts }, "aus");
+    await tool.handler(RANGE);
+    expect(call.mock.calls.some(([, p]) => p.payment_status === "unpaid")).toBe(false);
   });
 });

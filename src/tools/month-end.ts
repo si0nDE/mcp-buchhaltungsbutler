@@ -21,7 +21,7 @@ interface Paged {
 
 export async function readAll(
   client: BBClient,
-  key: "receiptsGet" | "transactionsGet" | "postingsGet" | "settingsGetPostingaccounts",
+  key: "receiptsGet" | "transactionsGet" | "postingsGet" | "settingsGetPostingaccounts" | "settingsGetDebtors",
   params: Record<string, unknown>,
   pageSize: number
 ): Promise<Paged> {
@@ -136,7 +136,8 @@ export function findTransitAccounts(accounts: Row[]): Array<{ number: number; na
     .map((a) => ({ number: idOf(a.postingaccount_number), name: String(a.name) }));
 }
 
-export type Status = "ok" | "pruefen" | "nicht_pruefbar";
+// "keine_daten": es gab nichts zu prüfen. Ein Monat ohne importierte Zahlungen ist nicht "ok", dort fehlt womöglich der Import.
+export type Status = "ok" | "pruefen" | "keine_daten" | "nicht_pruefbar";
 export interface Result {
   pruefung: string;
   status: Status;
@@ -150,8 +151,18 @@ const cap = <T>(rows: T[]) => rows.slice(0, DETAIL_CAP);
 export interface MonthEndResult {
   zeitraum: { date_from: string; date_to: string };
   ergebnisse: Result[];
-  // Für get_closing_checklist: die Belege ohne Buchung nach Richtung getrennt (nicht gekappt). check_month_end gibt sie nicht aus.
-  rohdaten: { belege_ohne_buchung_eingang: Row[]; belege_ohne_buchung_ausgang: Row[] };
+  // Für get_closing_checklist: Belege ohne Buchung nach Richtung getrennt (nicht gekappt) und die gelesenen Zeilen, damit weitere
+  // Prüfungen sie nicht erneut abrufen. check_month_end gibt nichts davon aus.
+  rohdaten: {
+    belege_ohne_buchung_eingang: Row[];
+    belege_ohne_buchung_ausgang: Row[];
+    belege: Row[];
+    zahlungen: Row[];
+    konten: Row[];
+    // Buchungen von buchungen_ab (Jahresanfang oder früheres balance_from) bis heute.
+    buchungen_ab_jahresanfang: Row[];
+    buchungen_ab: string;
+  };
   unvollstaendig?: string[];
   warnung?: string;
   hinweis: string;
@@ -197,7 +208,7 @@ export async function collectMonthEnd(
   const dups = findDuplicateReceipts(receipts);
   results.push({
     pruefung: "duplikatsverdacht_belege",
-    status: dups.length === 0 ? "ok" : "pruefen",
+    status: receipts.length === 0 ? "keine_daten" : dups.length === 0 ? "ok" : "pruefen",
     anzahl: dups.length,
     ...(dups.length > 0 ? { details: cap(dups) } : {}),
     hinweis:
@@ -208,7 +219,7 @@ export async function collectMonthEnd(
   const openTx = transactions.rows.filter((t) => !bookedTx.has(idOf(t.id_by_customer)));
   results.push({
     pruefung: "zahlungen_ohne_buchung",
-    status: openTx.length === 0 ? "ok" : "pruefen",
+    status: transactions.rows.length === 0 ? "keine_daten" : openTx.length === 0 ? "ok" : "pruefen",
     anzahl: openTx.length,
     ...(openTx.length > 0
       ? {
@@ -235,7 +246,7 @@ export async function collectMonthEnd(
   });
   results.push({
     pruefung: "belege_ohne_buchung",
-    status: openReceipts.length === 0 ? "ok" : "pruefen",
+    status: receipts.length === 0 ? "keine_daten" : openReceipts.length === 0 ? "ok" : "pruefen",
     anzahl: openReceipts.length,
     ...(openReceipts.length > 0
       ? { details: cap(openReceipts).map(summarize) }
@@ -247,7 +258,7 @@ export async function collectMonthEnd(
   const unfixed = postings.rows.filter((p) => String(p.fixed ?? "0") === "0").length;
   results.push({
     pruefung: "festschreibung",
-    status: unfixed === 0 ? "ok" : "pruefen",
+    status: postings.rows.length === 0 ? "keine_daten" : unfixed === 0 ? "ok" : "pruefen",
     anzahl: unfixed,
     details: { festgeschrieben: postings.rows.length - unfixed, nicht_festgeschrieben: unfixed },
     hinweis: "Festschreiben geht nur in der Oberfläche (Abschluss, Zeitraum einstellen), nicht per API. Danach erst die USt-Voranmeldung.",
@@ -270,7 +281,7 @@ export async function collectMonthEnd(
     const off = saldi.filter((s) => Math.abs(s.saldo) >= 0.005);
     results.push({
       pruefung: "geldtransit_und_interimskonto_saldo",
-      status: off.length === 0 ? "ok" : "pruefen",
+      status: inBalanceRange.length === 0 ? "keine_daten" : off.length === 0 ? "ok" : "pruefen",
       anzahl: off.length,
       details: saldi,
       hinweis:
@@ -305,6 +316,11 @@ export async function collectMonthEnd(
     rohdaten: {
       belege_ohne_buchung_eingang: openReceipts.filter((r) => String(r.type ?? "").includes("inbound")).map(summarize),
       belege_ohne_buchung_ausgang: openReceipts.filter((r) => String(r.type ?? "").includes("outbound")).map(summarize),
+      belege: receipts,
+      zahlungen: transactions.rows,
+      konten: accounts.rows,
+      buchungen_ab_jahresanfang: wide.rows,
+      buchungen_ab: wideRange.date_from,
     },
     ...(unvollstaendig.length > 0
       ? {
@@ -313,7 +329,7 @@ export async function collectMonthEnd(
         }
       : {}),
     hinweis:
-      "'ok' heißt nur: kein Auffälliges in den abgerufenen Daten. Gebucht wird aus den Buchungen abgeleitet (Näherung).",
+      "'ok' heißt nur: kein Auffälliges in den abgerufenen Daten. 'keine_daten' heißt: im Zeitraum gab es nichts zu prüfen, womöglich fehlt der Import. Gebucht wird aus den Buchungen abgeleitet (Näherung).",
   };
 }
 
@@ -329,7 +345,7 @@ export function createMonthEndTools(client: BBClient): [ToolDef, ToolDef] {
       "das ist eine Näherung und liefert Prüfhinweise, keine Gewissheit - ein Beleg, dessen Zahlung nur gegen ein " +
       "Debitoren-/Kreditorenkonto gebucht ist, gilt in BuchhaltungsButler weiter als ungebucht. Für den Geldtransit-Saldo " +
       "balance_from auf den Beginn des Wirtschaftsjahres setzen, sonst zählt nur der Zeitraum. Liest viele Seiten (bis " +
-      "10 je Abfrage); bei Überschreitung steht 'unvollstaendig' in der Antwort. Löscht oder ändert nichts.",
+      "10 je Abfrage); bei Überschreitung steht 'unvollstaendig' in der Antwort. Status keine_daten heißt, dass es im Zeitraum nichts zu prüfen gab (nicht: in Ordnung). Löscht oder ändert nichts.",
     annotations: { readOnlyHint: true, destructiveHint: false },
     outputSchema: OBJECT_OUTPUT_SHAPE,
     inputSchema: {

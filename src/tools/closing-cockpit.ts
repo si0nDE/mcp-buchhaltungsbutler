@@ -1,18 +1,21 @@
 import { z } from "zod";
 import type { BBClient } from "../bb-client/client.js";
 import { defineTool, OBJECT_OUTPUT_SHAPE, ok, type ToolDef } from "./types.js";
-import { cents, collectMonthEnd, readAll, type MonthEndResult, type Result as MonthEndCheck } from "./month-end.js";
+import { inRange, runClosingChecks, type CheckKey, type CheckOutcome } from "./closing-checks.js";
+import { accountBalance, cents, collectMonthEnd, findTransitAccounts, readAll, type MonthEndResult, type Result as MonthEndCheck } from "./month-end.js";
 import { loadPolicy, type Policy } from "./policy.js";
 
 // Abbild der Monatsabschluss-Checkliste im Abschluss-Cockpit von BuchhaltungsButler (Beta, Menü "Abschluss-Cockpit"):
-// 11 Abschnitte, 54 Aufgaben, Kennungen wie im Cockpit (gelesen am 14.11.2026 an einem EÜR-Livekonto, alle Aufgaben
-// standardmäßig aktiv). Die Texte unten sind eigene Kurzfassungen, nicht BHBs Hilfetexte. Das Cockpit selbst hat keine
+// zwei Fassungen, Kennungen wie im Cockpit, alle Aufgaben standardmäßig aktiv. Ohne Debitoren/Kreditoren 11 Abschnitte und 54 Aufgaben
+// (gelesen am 14.11.2026 an einem EÜR-Livekonto), mit ihnen 12 Abschnitte und 60 Aufgaben (gelesen am 24.12.2026 an einem Testkonto):
+// statt "Belegerfassung" gibt es dort je einen Abschnitt für Kunden und Lieferanten, der Rest ist gleich. Dass die Einstellung
+// Debitoren/Kreditoren die Fassung bestimmt, ist aus den beiden Konten geschlossen, nicht von BHB dokumentiert. Die Texte unten sind eigene Kurzfassungen, nicht BHBs Hilfetexte. Das Cockpit selbst hat keine
 // API: Speichern, Monat abschließen und Salden laufen über Endpunkte der Weboberfläche, die nur mit einer Browser-Sitzung
 // antworten. Dieses Tool liest deshalb nur und urteilt über das, was die API hergibt; das Abhaken dort bleibt Handarbeit.
 
 export type Pruefart = "auto" | "teilweise" | "manuell" | "oberflaeche";
 export type Bedingung = "bilanz" | "lohn" | "anlagen" | "waren" | "eu" | "oss" | "import";
-export type TaskStatus = "geprueft_ok" | "auffaellig" | "offen" | "nur_oberflaeche" | "nicht_zutreffend" | "ausgeblendet";
+export type TaskStatus = "geprueft_ok" | "auffaellig" | "offen" | "nur_oberflaeche" | "nicht_zutreffend" | "ausgeblendet" | "keine_daten";
 
 interface TaskDef {
   id: string;
@@ -22,7 +25,10 @@ interface TaskDef {
   check?: "duplikatsverdacht_belege" | "zahlungen_ohne_buchung" | "festschreibung" | "geldtransit_und_interimskonto_saldo";
   // Belege ohne Buchung, nur Eingangs- oder nur Ausgangsbelege.
   belege?: "eingang" | "ausgang";
-  saldo?: boolean;
+  // Zusätzliche Prüfung aus closing-checks.ts. Ihre Befunde sind zu klären, sperren das Festschreiben aber nicht.
+  zusatz?: CheckKey;
+  // auszug: berechneter Stand gegen den Kontoauszug. gebucht: zusätzlich, ob alle Zahlungen im gebuchten Saldo stecken.
+  saldo?: "auszug" | "gebucht";
   werkzeug?: string;
   hinweis: string;
   bedingung?: Bedingung;
@@ -42,7 +48,7 @@ export const CHECKLIST: SectionDef[] = [
       { id: "A1", titel: "Belege aus allen Quellen sammeln und hochladen", art: "manuell", hinweis: "Postfach, Cloud, Papier und Kassenbons durchgehen und hochladen. Ob etwas fehlt, weiß nur der Nutzer; vor dem Upload list_receipts auf Doppelte prüfen." },
       { id: "A4", titel: "Transaktionen per Schnittstelle abrufen", art: "oberflaeche", hinweis: "Abruf und Zeitstempel je Konto stehen nur in der Oberfläche (Abschluss-Cockpit, Verbundene Konten). Ohne frischen Abruf sind Salden und ungebuchte Zahlungen unvollständig." },
       { id: "A5", titel: "Daten aus Vorsystemen und Zahlungsdiensten ohne Schnittstelle importieren", art: "manuell", hinweis: "CSV-Import von Marktplätzen, Kassen und Zahlungsdiensten ohne Anbindung; create_transactions legt Zahlungen an.", werkzeug: "create_transactions" },
-      { id: "A2", titel: "Fehlende Belege identifizieren, anfordern, nachreichen", art: "teilweise", werkzeug: "get_receipt_overview, list_transactions", hinweis: "Zahlungen ohne Beleg lassen sich lesen; ob ein Beleg beschaffbar ist, entscheidet der Nutzer. Dauerhaft fehlende Belege mit Kommentar auf das Klärungskonto." },
+      { id: "A2", titel: "Fehlende Belege identifizieren, anfordern, nachreichen", art: "teilweise", zusatz: "zahlungen_ohne_beleg", werkzeug: "get_receipt_overview, list_transactions", hinweis: "Zahlungen ohne Beleg lassen sich lesen; ob ein Beleg beschaffbar ist, entscheidet der Nutzer. Dauerhaft fehlende Belege mit Kommentar auf das Klärungskonto." },
       { id: "A3", titel: "Doppelte Belege identifizieren und löschen", art: "auto", check: "duplikatsverdacht_belege", werkzeug: "set_receipt_deleted", hinweis: "Duplikatsverdacht nach Rechnungssteller und Nummer (oder Datum und Betrag). Verdacht, kein Beweis: Korrekturrechnungen tragen oft dieselbe Nummer." },
     ],
   },
@@ -50,7 +56,7 @@ export const CHECKLIST: SectionDef[] = [
     nr: 2, gruppe: "Vorbereitung", titel: "Banken & Finanzkonten abgleichen",
     aufgaben: [
       { id: "E1", titel: "Kontoauszüge aller Bankkonten herunterladen", art: "manuell", hinweis: "Schlusssalden aller Konten notieren, auch Tagesgeld, Kreditkarte, PayPal. Die Salden braucht E2." },
-      { id: "E2", titel: "Kontoendstände eintragen und mit Salden in BHB abgleichen", art: "auto", saldo: true, werkzeug: "calculate_account_balance", hinweis: "Berechneter Kontostand je Konto gegen den Saldo laut Auszug. Ohne Auszugssaldo kein Urteil." },
+      { id: "E2", titel: "Kontoendstände eintragen und mit Salden in BHB abgleichen", art: "auto", saldo: "auszug", werkzeug: "calculate_account_balance", hinweis: "Berechneter Kontostand je Konto gegen den Saldo laut Auszug. Ohne Auszugssaldo kein Urteil." },
       { id: "E5", titel: "Unklare Bank- oder Kassenbewegungen dokumentieren", art: "teilweise", werkzeug: "get_bank_overview, add_comment", hinweis: "get_bank_overview zeigt offene Bewegungen; den Zweck unklarer Zahlungen klärt der Nutzer." },
     ],
   },
@@ -62,7 +68,7 @@ export const CHECKLIST: SectionDef[] = [
       { id: "X7", titel: "Ungebuchte Ausgangsbelege prüfen und verbuchen", art: "teilweise", belege: "ausgang", hinweis: "Wie X1: bei EÜR zählt die Zahlung. Ausgangsrechnungen ohne Zahlungseingang sind offene Forderungen, keine Buchungslücke." },
       { id: "X9", titel: "Erlösminderungen wie Rabatte, Erstattungen, Chargebacks prüfen", art: "manuell", werkzeug: "get_account_ledger", hinweis: "Erlösminderungskonten im Kontenblatt ansehen; ob ein Posten richtig ist, beurteilt der Nutzer." },
       { id: "X4", titel: "Lieferantengutschriften, Korrekturen und Stornos prüfen", art: "manuell", werkzeug: "get_booking_guide storno_ruecklastschrift", hinweis: "Gutschriften und Stornos gegen Ausgangsbelege abgleichen." },
-      { id: "X5", titel: "Fehlerhafte Buchungen bei Ausgaben korrigieren", art: "manuell", werkzeug: "get_account_ledger, cancel_posting", hinweis: "Kontierung und Steuerschlüssel stichprobenhaft im Kontenblatt prüfen. Festgeschriebenes geht nur per Storno." },
+      { id: "X5", titel: "Fehlerhafte Buchungen bei Ausgaben korrigieren", art: "teilweise", zusatz: "doppelbuchungen", werkzeug: "get_account_ledger, cancel_posting", hinweis: "Kontierung und Steuerschlüssel stichprobenhaft im Kontenblatt prüfen. Festgeschriebenes geht nur per Storno." },
       { id: "X6", titel: "Einfuhrumsatzsteuer, Zollbescheide, Importbelege prüfen", art: "manuell", bedingung: "import", hinweis: "Nur bei Warenimporten aus dem Drittland." },
     ],
   },
@@ -84,7 +90,7 @@ export const CHECKLIST: SectionDef[] = [
       { id: "F1–F3", titel: "Lohnbuchungsstapel importieren", art: "oberflaeche", bedingung: "lohn", hinweis: "CSV-Import der Lohnbuchungssätze nur in der Oberfläche (Einstellungen, Datenimport)." },
       { id: "F2", titel: "Lohn- und Gehaltszahlungen mit Bankbewegungen abgleichen", art: "manuell", bedingung: "lohn", hinweis: "Nur mit Beschäftigten." },
       { id: "F3", titel: "Lohnaufwandskonten abstimmen", art: "manuell", bedingung: "lohn", hinweis: "Summen gegen das Lohnjournal; nur mit Beschäftigten." },
-      { id: "F4", titel: "Lohnverrechnungs- und Verbindlichkeitskonten abstimmen", art: "manuell", bedingung: "lohn", hinweis: "Konten 1740 bis 1759 (SKR03) müssen nach den Zahlungen 0 sein." },
+      { id: "F4", titel: "Lohnverrechnungs- und Verbindlichkeitskonten abstimmen", art: "teilweise", zusatz: "lohnkonten", bedingung: "lohn", hinweis: "Konten 1740 bis 1759 (SKR03) müssen nach den Zahlungen 0 sein." },
     ],
   },
   {
@@ -106,7 +112,7 @@ export const CHECKLIST: SectionDef[] = [
   {
     nr: 8, gruppe: "Erweiterte Buchhaltung", titel: "Offene Forderungen & Forderungsausfälle",
     aufgaben: [
-      { id: "H0", titel: "Offene Forderungen prüfen, überfällige Posten erkennen", art: "manuell", bedingung: "bilanz", hinweis: "Offene-Posten-Liste der Debitoren; gibt es nur mit Debitoren/Kreditoren." },
+      { id: "H0", titel: "Offene Forderungen prüfen, überfällige Posten erkennen", art: "teilweise", zusatz: "ueberfaellig_ausgang", werkzeug: "get_liquidity", bedingung: "bilanz", hinweis: "Offene-Posten-Liste der Debitoren; gibt es nur mit Debitoren/Kreditoren." },
       { id: "H0b", titel: "Zahlungserinnerungen versenden", art: "oberflaeche", bedingung: "bilanz", hinweis: "Zahlungserinnerung aus der Rechnungsstellung; kein Tool, und Versand nur auf Wunsch des Nutzers." },
       { id: "H5", titel: "Überzahlungen, Chargebacks und ungeklärte Forderungsposten klären", art: "manuell", bedingung: "bilanz", hinweis: "Verwaiste Haben-Salden auf Personenkonten verrechnen oder erstatten." },
       { id: "H6", titel: "Payouts von Zahlungsdienstleistern abstimmen", art: "manuell", bedingung: "bilanz", hinweis: "Payout-Übersicht des Anbieters gegen die Zahlungen in BHB." },
@@ -127,7 +133,7 @@ export const CHECKLIST: SectionDef[] = [
     nr: 10, gruppe: "Abschluss", titel: "Finale Konten- & Saldenabstimmung",
     aufgaben: [
       { id: "J6", titel: "Unbestätigte erweiterte Buchungen prüfen und bestätigen", art: "oberflaeche", hinweis: "Bestätigen (grüner Haken) in der Oberfläche; unbestätigte Buchungen fehlen in Berichten und der SuSa." },
-      { id: "J0", titel: "Banksalden final prüfen", art: "auto", saldo: true, werkzeug: "calculate_account_balance", hinweis: "Wie E2, nach dem letzten Buchen: berechneter Stand gegen Kontoauszug zum Stichtag." },
+      { id: "J0", titel: "Banksalden final prüfen", art: "auto", saldo: "gebucht", werkzeug: "calculate_account_balance, get_account_ledger", hinweis: "Nach dem letzten Buchen: Der gebuchte Saldo muss dem Kontoauszug entsprechen. Geprüft wird der berechnete Stand gegen den Auszug (wie E2) und ob die gebuchte Bewegung seit Beginn des Wirtschaftsjahres den Zahlungen entspricht." },
       { id: "J4", titel: "Verrechnungskonten abstimmen", art: "auto", check: "geldtransit_und_interimskonto_saldo", werkzeug: "get_account_ledger", hinweis: "Geldtransit und Interimskonto müssen 0 sein; mit balance_from auf den Beginn des Wirtschaftsjahres. Weitere Verrechnungskonten prüft der Nutzer." },
       { id: "J1", titel: "Nachträgliche Buchungen in abgeschlossenen Perioden prüfen", art: "manuell", werkzeug: "get_report, list_postings", hinweis: "Vormonatssalden gegen die archivierten Werte des letzten Abschlusses; die liegen beim Nutzer." },
       { id: "J5", titel: "BWA, SuSa und offene Posten auf Auffälligkeiten prüfen", art: "teilweise", werkzeug: "get_report, get_controlling", hinweis: "Vergleich mit Vormonaten und ungewöhnliche Salden lassen sich lesen; die Einordnung bleibt beim Nutzer." },
@@ -136,9 +142,9 @@ export const CHECKLIST: SectionDef[] = [
   {
     nr: 11, gruppe: "Abschluss", titel: "Monatsabschluss & Steuerliche Meldung",
     aufgaben: [
-      { id: "I2-4", titel: "Manuell gebuchte Vorsteuer prüfen", art: "teilweise", werkzeug: "audit_vat_period, list_postings", hinweis: "Direktbuchungen auf Vorsteuerkonten ohne Aufwandskonto mit Steuerschlüssel; jede braucht einen Beleg mit ausgewiesener Steuer." },
+      { id: "I2-4", titel: "Manuell gebuchte Vorsteuer prüfen", art: "teilweise", zusatz: "vorsteuer_direkt", werkzeug: "audit_vat_period, list_postings", hinweis: "Direktbuchungen auf Vorsteuerkonten ohne Aufwandskonto mit Steuerschlüssel; jede braucht einen Beleg mit ausgewiesener Steuer." },
       { id: "I2-1", titel: "Umsatzsteuer-Voranmeldung auf Plausibilität prüfen", art: "teilweise", werkzeug: "get_ustva_position, audit_vat_period, preview_vat_impact", hinweis: "Kennziffern und Warnhinweise der USt-VA stehen nur in der Oberfläche; audit_vat_period und get_ustva_position liefern Anhaltspunkte, keine Gewissheit." },
-      { id: "I2-2", titel: "Zusammenfassende Meldung prüfen, USt-IdNrn. eintragen", art: "manuell", bedingung: "eu", hinweis: "Nur bei steuerfreien EU-Lieferungen und -Leistungen." },
+      { id: "I2-2", titel: "Zusammenfassende Meldung prüfen, USt-IdNrn. eintragen", art: "teilweise", bedingung: "eu", zusatz: "zm_ust_idnr", werkzeug: "list_contacts, update_contact", hinweis: "Nur bei steuerfreien EU-Lieferungen und -Leistungen." },
       { id: "I2-3", titel: "OSS-Umsätze nach Land und Steuersatz abstimmen", art: "manuell", bedingung: "oss", hinweis: "Nur bei Umsätzen im One-Stop-Shop (get_booking_guide oss)." },
       { id: "I2-5", titel: "Buchungen festschreiben", art: "oberflaeche", check: "festschreibung", hinweis: "Festschreiben nur in der Oberfläche (Abschluss). Danach nur noch Storno. Das Tool zeigt, ob schon festgeschrieben ist." },
       { id: "I2-6", titel: "Umsatzsteuer-Voranmeldung übermitteln", art: "oberflaeche", hinweis: "Übermittlung an das Finanzamt (ELSTER) macht der Nutzer selbst, nach Festschreiben. Übermittlungsprotokoll ablegen." },
@@ -147,7 +153,44 @@ export const CHECKLIST: SectionDef[] = [
   },
 ];
 
-export const TASK_IDS = CHECKLIST.flatMap((s) => s.aufgaben.map((t) => t.id));
+const BELEG_ABSCHNITTE_DEBITOREN: SectionDef[] = [
+  {
+    nr: 3, gruppe: "Buchhaltung", titel: "Kunden & Umsatzerlöse (Debitorenbuchhaltung)",
+    aufgaben: [
+      { id: "C1–C7", titel: "Ungebuchte Ausgangsrechnungen prüfen und verbuchen, offene Aufgaben abarbeiten", art: "teilweise", belege: "ausgang", werkzeug: "list_receipts, add_receipt_postings", hinweis: "Erlöskonto nach Sitz des Kunden (Inland, EU, Drittland). Aufgaben an Belegen kennt die API nicht, die sieht nur der Nutzer." },
+      { id: "C2", titel: "Ausgangsrechnungen, Stornos, Gutschriften und Korrekturen abstimmen", art: "manuell", werkzeug: "list_receipts, get_booking_guide storno_ruecklastschrift", hinweis: "Zu jeder korrigierten Rechnung gehört ein Korrekturbeleg (negativer Betrag), auf dem Debitor verrechnet." },
+      { id: "C3", titel: "Umsätze aus Vorsystemen abgleichen", art: "manuell", werkzeug: "get_report", hinweis: "Erlöse laut BWA gegen die Umsatzsumme aus Shop, Kasse oder Warenwirtschaft; die liegt beim Nutzer." },
+      { id: "C4", titel: "Erlösminderungen wie Rabatte, Erstattungen, Chargebacks prüfen", art: "manuell", werkzeug: "get_account_ledger", hinweis: "Erlösminderungskonten im Kontenblatt ansehen; ob ein Posten richtig ist, beurteilt der Nutzer." },
+      { id: "C6", titel: "Offene Debitorenposten prüfen und klären", art: "teilweise", zusatz: "ueberfaellig_ausgang", werkzeug: "get_liquidity, add_comment", hinweis: "Überfällige Ausgangsrechnungen: Zahlung ohne Belegbezug eingegangen, vergessen oder strittig?" },
+      { id: "C7", titel: "Erhaltene Anzahlungen, Gutscheine und Kundenguthaben plausibilisieren", art: "teilweise", zusatz: "anzahlungen", werkzeug: "get_account_ledger", hinweis: "Saldo 0 heißt vollständig verrechnet. Ein Restsaldo kann richtig sein (echte Vorauszahlung), muss aber erklärbar sein." },
+    ],
+  },
+  {
+    nr: 4, gruppe: "Buchhaltung", titel: "Lieferanten & Verbindlichkeiten (Kreditorenbuchhaltung)",
+    aufgaben: [
+      { id: "B6", titel: "Offene Aufgaben zu Eingangsbelegen abarbeiten", art: "oberflaeche", hinweis: "Aufgaben an Belegen sind nur in der Oberfläche; die API hat Kommentare (add_comment), aber keine Aufgabenliste." },
+      { id: "B1–B7", titel: "Ungebuchte Eingangsrechnungen prüfen und verbuchen", art: "teilweise", belege: "eingang", werkzeug: "list_receipts, add_receipt_postings", hinweis: "Unbezahlte Rechnungen als Verbindlichkeit auf den Kreditor buchen." },
+      { id: "B3", titel: "Wiederkehrende Eingangsrechnungen prüfen", art: "manuell", werkzeug: "get_report, list_receipts", hinweis: "Miete, Telefon, Software: Ist der gewohnte Aufwand im Monat gebucht?" },
+      { id: "B4", titel: "Lieferantengutschriften, Korrekturen und Stornos prüfen, anfordern, verbuchen", art: "manuell", werkzeug: "get_booking_guide storno_ruecklastschrift", hinweis: "Auf denselben Kreditor und dasselbe Aufwandskonto wie die Ursprungsrechnung buchen." },
+      { id: "B5", titel: "Fehlerhafte Kreditorenbuchungen stornieren oder korrigieren", art: "teilweise", zusatz: "doppelbuchungen", werkzeug: "get_account_ledger, cancel_posting", hinweis: "Soll-Salden auf Kreditoren deuten auf Überzahlung oder Doppelbuchung. Festgeschriebenes geht nur per Storno." },
+      { id: "B7", titel: "Offene Kreditorenposten prüfen und klären", art: "teilweise", zusatz: "ueberfaellig_eingang", werkzeug: "get_liquidity, add_comment", hinweis: "Überfällige Eingangsrechnungen: noch zu zahlen, ohne Belegbezug bezahlt oder strittig?" },
+      { id: "B8", titel: "Einfuhrumsatzsteuer, Zollbescheide, Importbelege prüfen und verbuchen", art: "manuell", bedingung: "import", hinweis: "Nur bei Warenimporten aus dem Drittland. Zu jeder Einfuhr gehört der Zollbescheid." },
+    ],
+  },
+];
+
+// Fassung mit Debitoren und Kreditoren: Abschnitt 3 (Belegerfassung) wird durch die beiden Abschnitte ersetzt, die folgenden rücken nach.
+export const CHECKLIST_DEBITOREN: SectionDef[] = [
+  ...CHECKLIST.slice(0, 2),
+  ...BELEG_ABSCHNITTE_DEBITOREN,
+  ...CHECKLIST.slice(3).map((s) => ({ ...s, nr: s.nr + 1 })),
+];
+
+const idsOf = (list: SectionDef[]) => list.flatMap((s) => s.aufgaben.map((t) => t.id));
+export const TASK_IDS = idsOf(CHECKLIST);
+export const TASK_IDS_DEBITOREN = idsOf(CHECKLIST_DEBITOREN);
+
+const LEER_SPERRT = new Set(["D1", "I2-5"]);
 
 const NUR_NUTZER = [
   "Buchungen festschreiben (Abschluss)",
@@ -162,6 +205,10 @@ export interface KontoStand {
   berechnet: number;
   auszug: number | null;
   differenz: number | null;
+  // Bewegung seit Beginn des Wirtschaftsjahres: Summe der Zahlungen, Summe der Buchungen auf dem Konto und was davon nicht gebucht ist.
+  zahlungen_im_jahr: number;
+  gebucht_im_jahr: number;
+  nicht_gebucht: number;
   status: "stimmt" | "abweichung" | "auszugssaldo_fehlt";
 }
 
@@ -171,15 +218,22 @@ export interface KontoStand {
 export const isPaymentAccount = (nr: number) =>
   (nr >= 1000 && nr <= 1099) || (nr >= 1200 && nr <= 1299) || (nr >= 1600 && nr <= 1699) || (nr >= 1800 && nr <= 1899);
 
+// Saldovortrag als freie Buchung gegen die Vortragskonten 9000 bis 9099: keine Bewegung des Jahres, sonst entstünde eine Scheinabweichung.
+const isOpeningBalance = (p: Record<string, unknown>) =>
+  String(p.transaction_id_by_customer ?? "").trim() === "" &&
+  [p.debit_postingaccount_number, p.credit_postingaccount_number].some((n) => Number(n) >= 9000 && Number(n) <= 9099);
+
 // Bedingungen, die ohne Debitoren/Kreditoren (EÜR) wegfallen.
 const NUR_BILANZ: Bedingung[] = ["bilanz"];
 
 function statusOf(
   t: TaskDef,
-  ctx: { checks: Map<string, MonthEndCheck>; konten: KontoStand[]; unvollstaendig: boolean; euer: boolean; rohdaten: MonthEndResult["rohdaten"] }
+  ctx: { checks: Map<string, MonthEndCheck>; zusatz: Map<CheckKey, CheckOutcome>; konten: KontoStand[]; unvollstaendig: boolean; euer: boolean; rohdaten: MonthEndResult["rohdaten"] }
 ): { status: TaskStatus; detail?: unknown } {
   if (t.belege) {
     const rows = t.belege === "eingang" ? ctx.rohdaten.belege_ohne_buchung_eingang : ctx.rohdaten.belege_ohne_buchung_ausgang;
+    const richtung = t.belege === "eingang" ? "inbound" : "outbound";
+    if (!ctx.rohdaten.belege.some((r) => String(r.type ?? "").includes(richtung))) return { status: "keine_daten", detail: "Im Zeitraum gibt es keine Belege dieser Art." };
     if (rows.length === 0) return { status: "geprueft_ok" };
     if (ctx.euer) {
       // Bei EÜR ist ein Beleg ohne Buchung kein Fehler (unbezahlt oder noch nicht gebucht, die Zahlung zählt, D1); die Liste bleibt Information.
@@ -190,14 +244,20 @@ function statusOf(
   if (t.check) {
     const c = ctx.checks.get(t.check);
     if (!c) return { status: "offen" };
+    if (c.status === "keine_daten") return { status: "keine_daten", detail: "Im Zeitraum gibt es dazu keine Daten; womöglich fehlt der Import." };
     if (t.check === "festschreibung") {
       return { status: c.status === "ok" ? "geprueft_ok" : "nur_oberflaeche", detail: { nicht_festgeschrieben: c.anzahl } };
     }
     if (t.check === "geldtransit_und_interimskonto_saldo" && c.status === "nicht_pruefbar") return { status: "nicht_zutreffend", detail: c.hinweis };
     return { status: c.status === "ok" ? "geprueft_ok" : "auffaellig", detail: { anzahl: c.anzahl, ...(c.details !== undefined ? { details: c.details } : {}) } };
   }
+  if (t.zusatz) {
+    const z = ctx.zusatz.get(t.zusatz);
+    return z ? { status: z.status, detail: z.detail } : { status: "offen" };
+  }
   if (t.saldo) {
     if (ctx.konten.length === 0) return { status: "offen", detail: "keine Konten gefunden" };
+    if (t.saldo === "gebucht" && ctx.konten.some((k) => Math.abs(k.nicht_gebucht) >= 0.005)) return { status: "auffaellig", detail: ctx.konten };
     if (ctx.konten.some((k) => k.status === "abweichung")) return { status: "auffaellig", detail: ctx.konten };
     if (ctx.konten.some((k) => k.status === "auszugssaldo_fehlt")) return { status: "offen", detail: ctx.konten };
     return { status: "geprueft_ok", detail: ctx.konten };
@@ -209,11 +269,14 @@ export function createClosingCockpitTools(client: BBClient, policyLoader: () => 
   const getClosingChecklist = defineTool({
     name: "get_closing_checklist",
     description:
-      "Read-only Monatsabschluss-Checkliste nach dem Abschluss-Cockpit von BuchhaltungsButler (11 Abschnitte, 54 Aufgaben mit den " +
-      "Kennungen des Cockpits, z. B. A3, D1, J4, I2-5): je Aufgabe der Status aus API-Daten (geprueft_ok, auffaellig), offen " +
-      "(nur der Nutzer kann es beurteilen), nur_oberflaeche (nur in BHB möglich), nicht_zutreffend oder ausgeblendet. Prüfbar " +
+      "Read-only Monatsabschluss-Checkliste nach dem Abschluss-Cockpit von BuchhaltungsButler mit dessen Kennungen (z. B. A3, D1, J4, " +
+      "I2-5): 54 Aufgaben ohne, 60 mit Debitoren/Kreditoren. Die Fassung folgt der Hausregel debitoren_kreditoren oder checklist. Je " +
+      "Aufgabe der Status aus API-Daten (geprueft_ok, auffaellig), keine_daten (nichts zu prüfen, womöglich fehlt der Import; nie als " +
+      "erledigt melden), offen (nur der Nutzer kann es beurteilen), nur_oberflaeche (nur in BHB möglich), nicht_zutreffend oder ausgeblendet. Prüfbar " +
       "sind Duplikate, ungebuchte Zahlungen, Geldtransit/Interimskonto, Festschreibestand und Kontostände gegen den Kontoauszug " +
       "(statement_balances je Kontonummer, in Euro, sonst kein Urteil); Belege ohne Buchung zählen bei EÜR nur als Information. " +
+      "Dazu als Befunde in zu_klaeren, die das Festschreiben nicht sperren: Zahlungen ohne Beleg, überfällige Rechnungen, Salden der " +
+      "Anzahlungs- und Lohnverrechnungskonten, mögliche Doppelbuchungen, direkt gebuchte Vorsteuer, fehlende USt-IdNrn. für die ZM. " +
       "bereit_fuer_festschreibung ist nur dann true, wenn keine automatische Prüfung auffällt, kein Konto abweicht und kein " +
       "Seitenlimit erreicht wurde; das ist keine Freigabe der Steuerübermittlung, die Liste vom_nutzer_zu_bestaetigen und " +
       "nur_nutzer bleiben. Festschreiben, USt-Voranmeldung, ZM und Monat abschließen kann dieses Tool und die BHB-API nicht. " +
@@ -232,6 +295,14 @@ export function createClosingCockpitTools(client: BBClient, policyLoader: () => 
         .record(z.string(), z.number())
         .optional()
         .describe("Kontostand laut Kontoauszug zum Stichtag je Buchungskontonummer des Zahlungskontos, z. B. {\"1200\": 4321.09}."),
+      checklist: z
+        .enum(["ohne_debitoren", "mit_debitoren"])
+        .optional()
+        .describe("Fassung der Checkliste. Standard: mit_debitoren bei Hausregel debitoren_kreditoren 'aktiv', sonst ohne_debitoren."),
+      confirm_empty_month: z
+        .boolean()
+        .optional()
+        .describe("Nur nach Aussage des Nutzers: Der Monat hatte wirklich keine Zahlungen oder Buchungen. Sonst sperrt ein leerer Monat das Festschreiben."),
       hidden_tasks: z
         .array(z.string())
         .optional()
@@ -251,6 +322,9 @@ export function createClosingCockpitTools(client: BBClient, policyLoader: () => 
       const euer = dk === "aus";
       const base = await collectMonthEnd(client, args);
       const checks = new Map(base.ergebnisse.map((r) => [r.pruefung, r]));
+      const fassung = args.checklist ?? (dk === "aktiv" ? "mit_debitoren" : "ohne_debitoren");
+      const katalog = fassung === "mit_debitoren" ? CHECKLIST_DEBITOREN : CHECKLIST;
+      const { buchungen_ab: jahresbeginn, buchungen_ab_jahresanfang: buchungen } = base.rohdaten;
 
       const accountsRes = await client.call<{ data?: Array<Record<string, unknown>> }>("accountsGet", {});
       const statements = args.statement_balances ?? {};
@@ -269,22 +343,37 @@ export function createClosingCockpitTools(client: BBClient, policyLoader: () => 
         if (truncated) kontoUnvollstaendig = true;
         const berechnet = Math.round(rows.reduce((s, t) => s + cents(t.amount), 0)) / 100;
         const given = statements[String(nr)];
+        const zahlungenImJahr = Math.round(rows.filter((t) => inRange(t.booking_date, jahresbeginn, args.date_to)).reduce((s, t) => s + cents(t.amount), 0)) / 100;
+        const gebuchtImJahr = accountBalance(buchungen.filter((p) => inRange(p.date, jahresbeginn, args.date_to) && !isOpeningBalance(p)), nr);
         konten.push({
           konto: nr,
           name: String(a.name ?? ""),
           berechnet,
           auszug: given ?? null,
           differenz: given === undefined ? null : Math.round((given - berechnet) * 100) / 100,
+          zahlungen_im_jahr: zahlungenImJahr,
+          gebucht_im_jahr: gebuchtImJahr,
+          nicht_gebucht: Math.round((zahlungenImJahr - gebuchtImJahr) * 100) / 100,
           status: given === undefined ? "auszugssaldo_fehlt" : Math.abs(given - berechnet) < 0.005 ? "stimmt" : "abweichung",
         });
       }
 
-      const unvollstaendig = (base.unvollstaendig?.length ?? 0) > 0 || kontoUnvollstaendig;
+      const transferAccounts = new Set([
+        ...(accountsRes.data ?? []).map((a) => Number(a.postingaccount_number)),
+        ...findTransitAccounts(base.rohdaten.konten).map((a) => a.number),
+      ]);
+      const zusatz = await runClosingChecks(client, base.rohdaten, args, {
+        openItems: !euer || fassung === "mit_debitoren",
+        payrollExpected: args.conditions?.includes("lohn") ?? false,
+        transferAccounts,
+      });
+
+      const unvollstaendig = (base.unvollstaendig?.length ?? 0) > 0 || kontoUnvollstaendig || zusatz.truncated.length > 0;
       const hidden = new Set(args.hidden_tasks ?? []);
       const present = args.conditions ? new Set<string>(args.conditions) : undefined;
-      const ctx = { checks, konten, unvollstaendig, euer, rohdaten: base.rohdaten };
+      const ctx = { checks, zusatz: zusatz.results, konten, unvollstaendig, euer, rohdaten: base.rohdaten };
 
-      const abschnitte = CHECKLIST.map((s) => ({
+      const abschnitte = katalog.map((s) => ({
         nr: s.nr,
         gruppe: s.gruppe,
         titel: s.titel,
@@ -320,20 +409,29 @@ export function createClosingCockpitTools(client: BBClient, policyLoader: () => 
       const aufgaben = abschnitte.flatMap((s) => s.aufgaben);
       const zaehlung: Record<string, number> = {};
       for (const a of aufgaben) zaehlung[a.status] = (zaehlung[a.status] ?? 0) + 1;
-      const blockierend = aufgaben.filter((a) => a.status === "auffaellig").map((a) => a.id);
+      const nurKlaeren = new Set(katalog.flatMap((s) => s.aufgaben.filter((t) => t.zusatz).map((t) => t.id)));
+      const auffaellig = aufgaben.filter((a) => a.status === "auffaellig").map((a) => a.id);
+      const blockierend = auffaellig.filter((id) => !nurKlaeren.has(id));
+      const zuKlaeren = auffaellig.filter((id) => nurKlaeren.has(id));
+      // Belege kann ein Monat zu Recht nicht haben; ohne Zahlungen oder Buchungen fehlt meist der Import.
+      const leer = args.confirm_empty_month ? [] : aufgaben.filter((a) => a.status === "keine_daten" && LEER_SPERRT.has(a.id)).map((a) => a.id);
       const autoOffen = aufgaben.filter((a) => a.art === "auto" && a.status === "offen").map((a) => a.id);
       const gruende: string[] = [];
       if (blockierend.length > 0) gruende.push(`Auffällig: ${blockierend.join(", ")}`);
+      if (leer.length > 0) gruende.push(`Keine Daten im Zeitraum: ${leer.join(", ")}. Import prüfen; war der Monat wirklich leer, nach Aussage des Nutzers confirm_empty_month setzen.`);
       if (autoOffen.length > 0) gruende.push(`Automatische Prüfung ohne Urteil (Kontoauszugssaldo oder Konten fehlen): ${autoOffen.join(", ")}`);
       if (unvollstaendig) gruende.push("Seitenlimit erreicht: Zeitraum verkleinern, sonst sind die Ergebnisse unvollständig.");
       if (dk === null) gruende.push("Hausregel debitoren_kreditoren nicht gesetzt: Aufgaben für Forderungen, Abgrenzung und Bestand sind nicht ausgeschlossen. Nur nach Aussage des Nutzers mit set_policy setzen.");
-      const bereit = blockierend.length === 0 && autoOffen.length === 0 && !unvollstaendig;
+      const bereit = blockierend.length === 0 && leer.length === 0 && autoOffen.length === 0 && !unvollstaendig;
 
       return ok({
         zeitraum: base.zeitraum,
+        fassung: { checklist: fassung, aufgaben: aufgaben.length },
         profil: { debitoren_kreditoren: dk, gewinnermittlung_abgeleitet: dk === "aus" ? "EÜR" : dk === "aktiv" ? "Bilanz" : "unbekannt" },
         bereit_fuer_festschreibung: bereit,
         gruende_gegen_festschreibung: gruende,
+        zu_klaeren: zuKlaeren,
+        ohne_daten: aufgaben.filter((a) => a.status === "keine_daten").map((a) => a.id),
         vom_nutzer_zu_bestaetigen: aufgaben.filter((a) => a.status === "offen" && a.art !== "auto").map((a) => a.id),
         nur_nutzer: NUR_NUTZER,
         zaehlung,
@@ -343,7 +441,7 @@ export function createClosingCockpitTools(client: BBClient, policyLoader: () => 
         rueckfrage_an_nutzer:
           "Soll ich die Checkliste selbst abarbeiten und dir berichten, oder zusätzlich als Artefakt bereitstellen? (Aufbau: get_booking_guide abschluss_cockpit)",
         hinweis:
-          "geprueft_ok heißt nur: nichts Auffälliges in den abgerufenen Daten (Näherung, check_month_end). Die Liste ist ein Abbild des Cockpits (Stand 14.11.2026, Beta); ob BHB sie ändert, zeigt nur ein Blick ins Cockpit. Kein Ersatz für die Prüfung durch den Steuerberater.",
+          "geprueft_ok heißt nur: nichts Auffälliges in den abgerufenen Daten (Näherung, check_month_end). keine_daten ist nie erledigt. Die Liste ist ein Abbild des Cockpits (Stand 14.11.2026 ohne, 24.12.2026 mit Debitoren/Kreditoren, Beta); ob BHB sie ändert, zeigt nur ein Blick ins Cockpit. Kein Ersatz für die Prüfung durch den Steuerberater.",
       });
     },
   });
