@@ -1,14 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   directInputVat,
   duplicatePostings,
   euVatIdLooksValid,
   overdueReceipts,
+  partlyPaidReceipts,
   paymentsWithoutReceipt,
   payrollBalances,
+  runClosingChecks,
   zmPostings,
   zmVatIds,
 } from "./closing-checks.js";
+import type { BBClient } from "../bb-client/client.js";
 import type { MonthEndResult } from "./month-end.js";
 
 // Fiktive Beispieldaten.
@@ -57,6 +60,20 @@ describe("paymentsWithoutReceipt (A2)", () => {
     expect(r.detail.liste).toMatchObject([{ id_by_customer: "3", gebucht: true, buchungskonten: [4970, 1200] }, { id_by_customer: "4", gebucht: false }]);
   });
 
+  it("skips carry-forwards and transfers between shareholder accounts, but keeps a bank payment to a shareholder", () => {
+    const tx = (id: string) => ({ transaction_id_by_customer: id });
+    const r = paymentsWithoutReceipt(
+      raw({
+        zahlungen: [T(1), T(2), T(3)],
+        konten: [K(730, "Verbindlichkeiten gegenüber Gesellschaftern"), K(731, "Auslagen Gesellschafter Muster")],
+        buchungen_ab_jahresanfang: [P(1, 731, 730, "10.00", tx("1")), P(2, 1200, 9000, "10.00", tx("2")), P(3, 731, 1200, "10.00", tx("3"))],
+      }),
+      new Set([1200, 1360, 730]),
+      new Set([1200])
+    );
+    expect(r.detail).toMatchObject({ anzahl: 1, umbuchungen_ausgenommen: 1, vortraege_ausgenommen: 1, liste: [{ id_by_customer: "3" }] });
+  });
+
   it("has nothing to say without payments", () => {
     expect(paymentsWithoutReceipt(raw(), new Set()).status).toBe("keine_daten");
   });
@@ -68,6 +85,35 @@ describe("overdueReceipts (C6, B7, H0)", () => {
     const r = overdueReceipts([R(1, "2026-10-30"), R(2, "2026-10-31"), R(3, "2026-10-02", "-50.00")], TO);
     expect(r.status).toBe("auffaellig");
     expect(r.detail).toMatchObject({ offen: 2, summe_offen: 100, ueberfaellig: { anzahl: 1, summe: 50 } });
+  });
+
+  it("adds the open rest of partly paid receipts and keeps small rests apart", () => {
+    const all = [
+      { ...R(1, "2026-10-02", "100.00"), amount_paid: "40.00" },
+      { ...R(2, "2026-10-02", "100.00"), amount_paid: "98.00" },
+      { ...R(3, "2026-10-02", "100.00"), amount_paid: "0.00", payment_date: "2026-10-05" },
+      { ...R(4, "2026-10-02", "100.00"), amount_paid: "100.00" },
+    ];
+    const partly = partlyPaidReceipts(all, []);
+    expect(partly.map((r) => r.id_by_customer)).toEqual(["1", "2"]);
+    const r = overdueReceipts([], TO, partly);
+    expect(r.status).toBe("auffaellig");
+    expect(r.detail).toMatchObject({ teilbezahlt: 1, ueberfaellig: { anzahl: 1, summe: 60 }, kleine_reste: { anzahl: 1 } });
+    expect(overdueReceipts([], TO, partly.slice(1)).status).toBe("offen");
+    expect(partlyPaidReceipts(all, [all[0]]).map((r) => r.id_by_customer)).toEqual(["2"]);
+  });
+
+  it("measures the running month against today, not against its end", async () => {
+    const call = vi.fn((_key: string, params: Record<string, unknown>) =>
+      Promise.resolve({ data: params.payment_status === "unpaid" && params.list_direction === "inbound" ? [R(1, "2026-10-20")] : [] })
+    );
+    const status = async (today: string) =>
+      (
+        await runClosingChecks({ call } as unknown as BBClient, raw(), { date_from: FROM, date_to: TO }, { openItems: true, payrollExpected: false, transferAccounts: new Set(), cashAccounts: new Set(), today })
+      ).results.get("ueberfaellig_eingang")?.status;
+    expect(await status("2026-10-15")).toBe("geprueft_ok");
+    expect(await status("2026-10-25")).toBe("auffaellig");
+    expect(await status("2026-12-01")).toBe("auffaellig");
   });
 
   it("stays open when the due date is missing or unusable, and passes otherwise", () => {
@@ -87,6 +133,14 @@ describe("payrollBalances (F4)", () => {
     const rest = payrollBalances(raw({ konten, buchungen_ab_jahresanfang: [lohn] }), TO, false);
     expect(rest.status).toBe("auffaellig");
     expect(rest.detail.salden).toMatchObject([{ konto: 1740, saldo: -2000 }, { konto: 1741, saldo: 0 }]);
+  });
+
+  it("includes the payroll clearing accounts", () => {
+    const clearing = [...konten, K(1755, "Verrechnungskonto Lohn und Gehalt"), K(1756, "Lohn- und Gehaltsverrechnung Muster")];
+    for (const nr of [1755, 1756]) {
+      const r = payrollBalances(raw({ konten: clearing, buchungen_ab_jahresanfang: [P(1, 4120, 1740, "9.00"), P(2, 1740, 1200, "9.00"), P(3, nr, 1200, "5.00")] }), TO, false);
+      expect(r.status).toBe("auffaellig");
+    }
   });
 
   it("ignores postings after the closing month", () => {

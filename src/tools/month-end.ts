@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { BBClient } from "../bb-client/client.js";
+import { PERSONENKONTO_MIN } from "./bhb-systematik.js";
 import { defineTool, OBJECT_OUTPUT_SHAPE, ok, type ToolDef } from "./types.js";
 
 // Monatsabschluss-Checkliste aus BHBs Best-Practice-Artikel "Schritte, um die Buchhaltung am Monatsende fertigzustellen",
@@ -99,9 +100,18 @@ function splitIds(v: unknown): number[] {
     .filter((n) => Number.isFinite(n));
 }
 
+const isPersonal = (v: unknown) => idOf(v) >= PERSONENKONTO_MIN;
+
+// Buchung einer Zahlung gegen Debitor/Kreditor: gleicht den offenen Posten aus, bucht die Rechnung selbst aber nicht (Erlös oder
+// Aufwand und Steuer fehlen dann). BHB führt den Beleg in diesem Fall weiter als ungebucht.
+const isSettlement = (p: Row) =>
+  String(p.transaction_id_by_customer ?? "").trim() !== "" &&
+  (isPersonal(p.debit_postingaccount_number) || isPersonal(p.credit_postingaccount_number));
+
 export function bookedReceiptIds(postings: Row[]): Set<number> {
   const ids = new Set<number>();
   for (const p of postings) {
+    if (isSettlement(p)) continue;
     if (String(p.receipt_id_by_customer ?? "").trim() !== "") ids.add(idOf(p.receipt_id_by_customer));
     for (const id of splitIds(p.receipts_assigned_ids_by_customer)) ids.add(id);
   }
@@ -252,7 +262,7 @@ export async function collectMonthEnd(
       ? { details: cap(openReceipts).map(summarize) }
       : {}),
     hinweis:
-      "Bilanzierer: ungebuchte Eingangsrechnungen kreditorisch als offene Posten einbuchen. EÜR-Rechner buchen nur Zahlungen; dort ist ein unbezahlter Beleg ohne Buchung normal.",
+      "Bilanzierer: ungebuchte Eingangsrechnungen kreditorisch als offene Posten einbuchen. EÜR-Rechner buchen nur Zahlungen; dort ist ein unbezahlter Beleg ohne Buchung normal. Ist nur die Zahlung gegen Debitor oder Kreditor gebucht, fehlt die Buchung der Rechnung und der Beleg steht hier.",
   });
 
   const unfixed = postings.rows.filter((p) => String(p.fixed ?? "0") === "0").length;
@@ -343,7 +353,7 @@ export function createMonthEndTools(client: BBClient): [ToolDef, ToolDef] {
       "Banksalden, Plausibilisierung der Konten, Festschreiben und USt-Voranmeldung (nur in der Oberfläche unter Abschluss). " +
       "'Gebucht' wird aus den Buchungen im Zeitraum abgeleitet (die API gibt keinen Buchungsstatus an Belegen/Zahlungen): " +
       "das ist eine Näherung und liefert Prüfhinweise, keine Gewissheit - ein Beleg, dessen Zahlung nur gegen ein " +
-      "Debitoren-/Kreditorenkonto gebucht ist, gilt in BuchhaltungsButler weiter als ungebucht. Für den Geldtransit-Saldo " +
+      "Debitoren-/Kreditorenkonto gebucht ist, gilt wie in BuchhaltungsButler als ungebucht. Für den Geldtransit-Saldo " +
       "balance_from auf den Beginn des Wirtschaftsjahres setzen, sonst zählt nur der Zeitraum. Liest viele Seiten (bis " +
       "10 je Abfrage); bei Überschreitung steht 'unvollstaendig' in der Antwort. Status keine_daten heißt, dass es im Zeitraum nichts zu prüfen gab (nicht: in Ordnung). Löscht oder ändert nichts.",
     annotations: { readOnlyHint: true, destructiveHint: false },

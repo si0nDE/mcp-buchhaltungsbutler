@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { BBClient } from "../bb-client/client.js";
 import { receiptDisplayRef } from "../formatting/display-ref.js";
+import { PERSONENKONTO_MIN } from "./bhb-systematik.js";
 import { extractDateCandidates } from "./bewirtung-plausibility.js";
 import { loadPolicy, type ForeignSupplierRule, type Policy } from "./policy.js";
 import { countPdfPages, extractReceiptText } from "./receipt-text-extraction.js";
@@ -48,6 +49,17 @@ function postingReceiptIds(p: Row): string[] {
 // Steuerwirksam: Steuerschlüssel gesetzt und nicht 0. Automatikkonten (z. B. 8400 mit Schlüssel 0 und vat 19) zählen bewusst nicht.
 const taxEffective = (p: Row) => str(p.tax_key) !== "" && str(p.tax_key) !== "0";
 
+// Richtung einer steuerwirksamen Buchung: 1 = Gegenkonto (Personen- oder Zahlungskonto) im Haben, -1 = im Soll. So heben sich
+// Pfand, Storno und Rückbuchung am selben Beleg gegen die ursprüngliche Buchung auf. Bei Buchungen zu Zahlungen zeigt das
+// Vorzeichen des Betrags die Seite des Zahlungskontos (Abfluss negativ = Haben). Nicht erkennbar: 1, also wie eine weitere Buchung.
+function direction(p: Row): 1 | -1 {
+  const debitPersonal = num(p.debit_postingaccount_number) >= PERSONENKONTO_MIN;
+  const creditPersonal = num(p.credit_postingaccount_number) >= PERSONENKONTO_MIN;
+  if (debitPersonal !== creditPersonal) return debitPersonal ? -1 : 1;
+  if (str(p.transaction_id_by_customer) !== "" && num(p.amount) > 0) return -1;
+  return 1;
+}
+
 export function analyzeReceiptsAndPostings(
   receipts: Row[],
   postings: Row[],
@@ -70,7 +82,7 @@ export function analyzeReceiptsAndPostings(
       const amount = Math.abs(num(r.amount));
       const taxed = (byReceipt.get(id) ?? []).filter(taxEffective);
       if (!Number.isFinite(amount) || amount === 0 || taxed.length < 2) continue;
-      const sum = round(taxed.reduce((s, p) => s + Math.abs(num(p.amount)), 0));
+      const sum = round(Math.abs(taxed.reduce((s, p) => s + direction(p) * Math.abs(num(p.amount)), 0)));
       if (sum <= amount + 0.01) continue;
       const excess = round(sum - amount);
       const rate = num(taxed[0].vat);
@@ -81,7 +93,7 @@ export function analyzeReceiptsAndPostings(
         display_ref: receiptDisplayRef(r),
         receipt_id: id,
         posting_ids: taxed.map((p) => str(p.id_by_customer)),
-        fact: `${taxed.length} steuerwirksame Buchungen über zusammen ${sum.toFixed(2)} € auf einen Beleg über ${amount.toFixed(2)} € (Überschuss ${excess.toFixed(2)} €). Mögliche Doppelbuchung, z. B. Belegbuchung plus freie Buchung.`,
+        fact: `${taxed.length} steuerwirksame Buchungen über saldiert ${sum.toFixed(2)} € auf einen Beleg über ${amount.toFixed(2)} € (Überschuss ${excess.toFixed(2)} €). Mögliche Doppelbuchung, z. B. Belegbuchung plus freie Buchung.`,
         auto_fixable: false,
         fix_via: "decision",
         ...(vat !== undefined
@@ -249,7 +261,7 @@ export function createVatAuditTools(client: BBClient, policyLoader: () => Promis
     description:
       "One call instead of dozens for a quarter check before the USt-Voranmeldung: loads receipts (receipt date in the period) and postings (date or " +
       "date_vat_effective in the period) and reports findings as a table. Implemented, objective patterns only: DUP_POSTING (several tax-effective postings " +
-      "on one receipt sum up to more than its amount, e.g. receipt posting plus free posting), DUP_RECEIPT (same invoice number and counterparty, or same " +
+      "on one receipt net to more than its amount, reversals and deposits offset, e.g. receipt posting plus free posting), DUP_RECEIPT (same invoice number and counterparty, or same " +
       "amount/counterparty within 3 days), UNBOOKED (no posting references the receipt), and with read_receipt_text: DATE_SHIFT (no date in the text in the " +
       "receipt's quarter, but one in another quarter), NO_TEXT_LAYER and FOREIGN_SUPPLIER (text heuristic: foreign supplier, 19 % VAT shown, no reverse-charge note; handled per house rule from get_policy, default 'ask' = decision with both options in Kennziffern and Zahllast delta, 'as_invoiced' = ok (Hausregel), never auto-fixed). Every finding has display_ref (name receipts to the user by it) and, if computable, " +
       "vat_effect. NOT implemented, listed in not_checked: tax rates on a receipt vs. postings, invoice number in the text, foreign suppliers and reverse " +

@@ -90,7 +90,7 @@ export const CHECKLIST: SectionDef[] = [
       { id: "F1–F3", titel: "Lohnbuchungsstapel importieren", art: "oberflaeche", bedingung: "lohn", hinweis: "CSV-Import der Lohnbuchungssätze nur in der Oberfläche (Einstellungen, Datenimport)." },
       { id: "F2", titel: "Lohn- und Gehaltszahlungen mit Bankbewegungen abgleichen", art: "manuell", bedingung: "lohn", hinweis: "Nur mit Beschäftigten." },
       { id: "F3", titel: "Lohnaufwandskonten abstimmen", art: "manuell", bedingung: "lohn", hinweis: "Summen gegen das Lohnjournal; nur mit Beschäftigten." },
-      { id: "F4", titel: "Lohnverrechnungs- und Verbindlichkeitskonten abstimmen", art: "teilweise", zusatz: "lohnkonten", bedingung: "lohn", hinweis: "Konten 1740 bis 1759 (SKR03) müssen nach den Zahlungen 0 sein." },
+      { id: "F4", titel: "Lohnverrechnungs- und Verbindlichkeitskonten abstimmen", art: "teilweise", zusatz: "lohnkonten", bedingung: "lohn", hinweis: "Lohnverbindlichkeiten und Lohnverrechnungskonten (SKR03 1740 bis 1759, SKR04 3720 bis 3790) müssen nach den Zahlungen 0 sein." },
     ],
   },
   {
@@ -366,6 +366,7 @@ export function createClosingCockpitTools(client: BBClient, policyLoader: () => 
         openItems: !euer || fassung === "mit_debitoren",
         payrollExpected: args.conditions?.includes("lohn") ?? false,
         transferAccounts,
+        cashAccounts: new Set(konten.map((k) => k.konto)),
       });
 
       const unvollstaendig = (base.unvollstaendig?.length ?? 0) > 0 || kontoUnvollstaendig || zusatz.truncated.length > 0;

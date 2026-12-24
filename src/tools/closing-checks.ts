@@ -49,12 +49,14 @@ export function accountsByName(accounts: Row[], pattern: RegExp): Array<{ konto:
 }
 
 const ANZAHLUNGEN = /^erhaltene anzahlungen/i;
-const LOHNKONTEN = /^(verbindlichkeiten (aus lohn|im rahmen der sozialen sicherheit|aus vermögensbildung)|voraussichtliche beitragsschuld)/i;
+const LOHNKONTEN =
+  /^(verbindlichkeiten (aus lohn|im rahmen der sozialen sicherheit|aus vermögensbildung)|voraussichtliche beitragsschuld|verrechnungskonto lohn|lohn- und gehaltsverrechnung|lohnverrechnung)/i;
+const GESELLSCHAFTER = /gesellschafter/i;
 const VORSTEUER = /vorsteuer/i;
 const ZM_ERLOESE = /^(umsätze|erlöse|erlösschmälerungen|gewährte skonti|steuerfreie)/i;
 const ZM_KENNZIFFERN = new Set([21, 41, 42]);
 
-export function paymentsWithoutReceipt(raw: Raw, transferAccounts: Set<number>): CheckOutcome {
+export function paymentsWithoutReceipt(raw: Raw, transferAccounts: Set<number>, cashAccounts: Set<number> = new Set()): CheckOutcome {
   if (raw.zahlungen.length === 0) return { status: "keine_daten", detail: { hinweis: "Im Zeitraum gibt es keine Zahlungen." } };
   const byTx = new Map<number, Row[]>();
   for (const p of raw.buchungen_ab_jahresanfang) {
@@ -62,13 +64,22 @@ export function paymentsWithoutReceipt(raw: Raw, transferAccounts: Set<number>):
     const id = Number(p.transaction_id_by_customer);
     byTx.set(id, [...(byTx.get(id) ?? []), p]);
   }
+  // Umbuchung zwischen Gesellschafterkonten: es fließt kein Geld über Bank oder Kasse, also gibt es keinen Beleg dazu. Eine Zahlung
+  // von der Bank an Gesellschafter bleibt in der Liste.
+  const internal = new Set([...transferAccounts, ...accountsByName(raw.konten, GESELLSCHAFTER).map((a) => a.konto)].filter((n) => !cashAccounts.has(n)));
+  const isCarryForward = (p: Row) => [debit(p), credit(p)].some((n) => n >= 9000 && n <= 9099);
   let umbuchungen = 0;
+  let vortraege = 0;
   const rows: Row[] = [];
   for (const t of raw.zahlungen) {
     const postings = byTx.get(Number(t.id_by_customer)) ?? [];
     if (postings.some((p) => receiptIds(p).length > 0)) continue;
+    if (postings.length > 0 && postings.every(isCarryForward)) {
+      vortraege++;
+      continue;
+    }
     // Umbuchung zwischen eigenen Konten: Soll und Haben sind beide Zahlungs- oder Geldtransitkonten.
-    if (postings.length > 0 && postings.every((p) => transferAccounts.has(debit(p)) && transferAccounts.has(credit(p)))) {
+    if (postings.length > 0 && [transferAccounts, internal].some((own) => postings.every((p) => own.has(debit(p)) && own.has(credit(p))))) {
       umbuchungen++;
       continue;
     }
@@ -86,26 +97,51 @@ export function paymentsWithoutReceipt(raw: Raw, transferAccounts: Set<number>):
     detail: {
       ...list(rows),
       umbuchungen_ausgenommen: umbuchungen,
+      vortraege_ausgenommen: vortraege,
       hinweis: "Bankgebühren, Zinsen, Steuern und Löhne brauchen oft keinen Beleg; das entscheidet der Nutzer. Bei ungebuchten Zahlungen (gebucht: false) kann ein Beleg schon zugeordnet sein, die Buchungsliste zeigt das nicht.",
     },
   };
 }
 
-export function overdueReceipts(unpaid: Row[], asOf: string): CheckOutcome {
-  const open = openReceiptRows(unpaid, asOf).filter((r) => r.betrag > 0);
+// Bis zu diesem Anteil ist ein Rest einer bezahlten Rechnung meist Skonto oder eine Gebühr, kein offener Posten.
+const KLEINER_REST = 0.05;
+
+// Teilbezahlt laut BHB: payment_status "unpaid" enthält diese Belege nicht. amount_paid ist auch bei bezahlten Belegen teils 0
+// (z. B. Ausgleich über freie Buchungen); 0 sagt deshalb nichts und zählt nicht als offen.
+export function partlyPaidReceipts(receipts: Row[], unpaid: Row[]): Row[] {
+  const known = new Set(unpaid.map((r) => str(r.id_by_customer)));
+  return receipts.filter((r) => {
+    const paid = Math.abs(cents(r.amount_paid));
+    return !known.has(str(r.id_by_customer)) && paid > 0 && paid < Math.abs(cents(r.amount));
+  });
+}
+
+const restOf = (r: Row): Row => {
+  const paid = Math.abs(cents(r.amount_paid)) || 0;
+  const amount = cents(r.amount);
+  return amount > 0 && paid < amount ? { ...r, amount: (amount - paid) / 100 } : r;
+};
+
+export function overdueReceipts(unpaid: Row[], asOf: string, partlyPaid: Row[] = []): CheckOutcome {
+  const small = partlyPaid.filter((r) => cents(restOf(r).amount) <= cents(r.amount) * KLEINER_REST);
+  const partly = partlyPaid.filter((r) => !small.includes(r));
+  const open = openReceiptRows([...unpaid, ...partly].map(restOf), asOf).filter((r) => r.betrag > 0);
+  const smallRests = openReceiptRows(small.map(restOf), asOf).filter((r) => r.betrag > 0);
   // Ein Platzhalter wie 0000-00-00 ist keine Fälligkeit, sonst wäre der Beleg seit zweitausend Jahren überfällig.
   const hasDue = (r: OpenReceipt) => r.faellig !== null && r.faellig >= "1990" && r.tage_ueberfaellig !== null;
   const overdue = open.filter((r) => hasDue(r) && r.tage_ueberfaellig! > 0);
   const noDue = open.filter((r) => !hasDue(r));
   const sum = (rows: OpenReceipt[]) => rows.reduce((s, r) => s + cents(r.betrag), 0) / 100;
   return {
-    status: overdue.length > 0 ? "auffaellig" : noDue.length > 0 ? "offen" : "geprueft_ok",
+    status: overdue.length > 0 ? "auffaellig" : noDue.length > 0 || smallRests.length > 0 ? "offen" : "geprueft_ok",
     detail: {
       offen: open.length,
       summe_offen: sum(open),
       ueberfaellig: { ...list(overdue), summe: sum(overdue) },
       ohne_faelligkeit: list(noDue),
-      hinweis: `Belege mit Belegdatum bis ${asOf}, die heute noch unbezahlt sind; Fälligkeit gemessen am ${asOf}. Seither bezahlte Belege fehlen hier. Gutschriften sind nicht enthalten.`,
+      teilbezahlt: partly.filter((r) => cents(r.amount) > 0).length,
+      kleine_reste: list(smallRests),
+      hinweis: `Belege mit Belegdatum bis ${asOf}, die heute noch ganz oder teilweise unbezahlt sind (betrag = offener Rest); Fälligkeit gemessen am ${asOf}. Seither bezahlte Belege fehlen hier. Kleine Reste bis 5 % sind oft Skonto oder Gebühren und getrennt gelistet. Gutschriften sind nicht enthalten.`,
     },
   };
 }
@@ -213,25 +249,37 @@ export async function runClosingChecks(
   client: BBClient,
   raw: Raw,
   args: { date_from: string; date_to: string },
-  opts: { openItems: boolean; payrollExpected: boolean; transferAccounts: Set<number> }
+  opts: { openItems: boolean; payrollExpected: boolean; transferAccounts: Set<number>; cashAccounts: Set<number>; today?: string }
 ): Promise<{ results: Map<CheckKey, CheckOutcome>; truncated: string[] }> {
   const results = new Map<CheckKey, CheckOutcome>();
   const truncated: string[] = [];
 
-  results.set("zahlungen_ohne_beleg", paymentsWithoutReceipt(raw, opts.transferAccounts));
+  results.set("zahlungen_ohne_beleg", paymentsWithoutReceipt(raw, opts.transferAccounts, opts.cashAccounts));
   results.set("anzahlungen", zeroBalance(raw, args.date_to, ANZAHLUNGEN, false));
   results.set("lohnkonten", payrollBalances(raw, args.date_to, opts.payrollExpected));
   results.set("doppelbuchungen", duplicatePostings(raw));
   results.set("vorsteuer_direkt", directInputVat(raw, args.date_from, args.date_to));
 
   if (opts.openItems) {
-    const unpaid = (list_direction: "inbound" | "outbound") =>
-      readAll(client, "receiptsGet", { list_direction, payment_status: "unpaid", deleted: false, date_to: args.date_to }, 500);
-    const [inbound, outbound] = await Promise.all([unpaid("inbound"), unpaid("outbound")]);
+    // Im laufenden Monat liegt das Monatsende in der Zukunft: Was heute noch nicht fällig ist, ist nicht überfällig.
+    const today = opts.today ?? new Date().toISOString().slice(0, 10);
+    const asOf = today < args.date_to ? today : args.date_to;
+    // Teilbezahlte Belege liefert nur die Abfrage ohne payment_status; gelesen wird ab Beginn des Vorjahres.
+    const since = `${Number(raw.buchungen_ab.slice(0, 4)) - 1}-01-01`;
+    const read = (list_direction: "inbound" | "outbound", filter: Row) =>
+      readAll(client, "receiptsGet", { list_direction, deleted: false, date_to: args.date_to, ...filter }, 500);
+    const [inbound, outbound, allIn, allOut] = await Promise.all([
+      read("inbound", { payment_status: "unpaid" }),
+      read("outbound", { payment_status: "unpaid" }),
+      read("inbound", { date_from: since }),
+      read("outbound", { date_from: since }),
+    ]);
     if (inbound.truncated) truncated.push("Unbezahlte Eingangsbelege");
     if (outbound.truncated) truncated.push("Unbezahlte Ausgangsrechnungen");
-    results.set("ueberfaellig_eingang", overdueReceipts(inbound.rows, args.date_to));
-    results.set("ueberfaellig_ausgang", overdueReceipts(outbound.rows, args.date_to));
+    if (allIn.truncated) truncated.push("Teilbezahlte Eingangsbelege");
+    if (allOut.truncated) truncated.push("Teilbezahlte Ausgangsrechnungen");
+    results.set("ueberfaellig_eingang", overdueReceipts(inbound.rows, asOf, partlyPaidReceipts(allIn.rows, inbound.rows)));
+    results.set("ueberfaellig_ausgang", overdueReceipts(outbound.rows, asOf, partlyPaidReceipts(allOut.rows, outbound.rows)));
   }
 
   const relevant = zmPostings(raw, args.date_from, args.date_to);
