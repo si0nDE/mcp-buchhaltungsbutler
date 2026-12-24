@@ -51,6 +51,15 @@ describe("analyzeReceiptsAndPostings", () => {
     expect(run([book("1", "4980", "70001", "7.00"), book("2", "4980", "1200", "7.00", out)])).toHaveLength(1);
   });
 
+  it("DUP_POSTING: a free posting on top of the receipt posting shows for inbound and outbound receipts", () => {
+    const book = (id: string, soll: string, haben: string) =>
+      posting({ id_by_customer: id, receipt_id_by_customer: "1", debit_postingaccount_number: soll, credit_postingaccount_number: haben, amount: "119.00", tax_key: "3", vat: "19.00", credit_type: "S" });
+    const run = (type: string, p: Array<Record<string, unknown>>) =>
+      analyzeReceiptsAndPostings([receipt({ type, id_by_customer: "1", invoicenumber: "A-1", counterparty: "X", amount: "119.00" })], p, ["DUP_POSTING"]).findings;
+    expect(run("invoice outbound", [book("1", "10001", "8400"), book("2", "1200", "8400")])).toHaveLength(1);
+    expect(run("invoice inbound", [book("1", "4980", "70001"), book("2", "4980", "1200")])).toHaveLength(1);
+  });
+
   it("DUP_POSTING on an outbound receipt reports Umsatzsteuer", () => {
     const r = receipt({ type: "invoice outbound", list_direction: "outbound", id_by_customer: "2", invoicenumber: "AR-1", counterparty: "Kunde", amount: "119.00" });
     const p = [

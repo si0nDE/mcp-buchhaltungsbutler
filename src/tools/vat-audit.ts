@@ -52,13 +52,14 @@ const taxEffective = (p: Row) => str(p.tax_key) !== "" && str(p.tax_key) !== "0"
 // Richtung einer steuerwirksamen Buchung: 1 = Gegenkonto (Personen- oder Zahlungskonto) im Haben, -1 = im Soll. So heben sich
 // Pfand, Storno und Rückbuchung am selben Beleg gegen die ursprüngliche Buchung auf. Bei Buchungen zu Zahlungen zeigt
 // credit_type die Seite des Zahlungskontos (S = Soll, H = Haben; am 24.12.2026 an allen Zahlungsbuchungen eines Kontos bestätigt). Das
-// Vorzeichen des Betrags taugt dafür nicht: Auch Abflüsse sind oft positiv. Nicht erkennbar: 1, also wie eine weitere Buchung.
-function direction(p: Row): 1 | -1 {
+// Vorzeichen des Betrags taugt dafür nicht: Auch Abflüsse sind oft positiv. Freie Buchungen tragen immer S; ohne Personenkonto
+// gilt für sie die übliche Richtung des Belegs (usual), sie zählen also wie eine weitere Buchung.
+function direction(p: Row, usual: 1 | -1): 1 | -1 {
   const debitPersonal = num(p.debit_postingaccount_number) >= PERSONENKONTO_MIN;
   const creditPersonal = num(p.credit_postingaccount_number) >= PERSONENKONTO_MIN;
   if (debitPersonal !== creditPersonal) return debitPersonal ? -1 : 1;
-  if (str(p.transaction_id_by_customer) !== "" && str(p.credit_type) === "S") return -1;
-  return 1;
+  if (str(p.transaction_id_by_customer) === "") return usual;
+  return str(p.credit_type) === "S" ? -1 : 1;
 }
 
 export function analyzeReceiptsAndPostings(
@@ -83,7 +84,8 @@ export function analyzeReceiptsAndPostings(
       const amount = Math.abs(num(r.amount));
       const taxed = (byReceipt.get(id) ?? []).filter(taxEffective);
       if (!Number.isFinite(amount) || amount === 0 || taxed.length < 2) continue;
-      const sum = round(Math.abs(taxed.reduce((s, p) => s + direction(p) * Math.abs(num(p.amount)), 0)));
+      const usual = str(r.type).includes("outbound") ? -1 : 1;
+      const sum = round(Math.abs(taxed.reduce((s, p) => s + direction(p, usual) * Math.abs(num(p.amount)), 0)));
       if (sum <= amount + 0.01) continue;
       const excess = round(sum - amount);
       const rate = num(taxed[0].vat);
