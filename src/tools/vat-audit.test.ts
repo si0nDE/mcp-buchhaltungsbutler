@@ -33,6 +33,33 @@ describe("analyzeReceiptsAndPostings", () => {
     expect(analyzeReceiptsAndPostings([r], auto, ["DUP_POSTING"]).findings).toEqual([]);
   });
 
+  it("DUP_POSTING: deposits and reversals offset, a real duplicate still shows", () => {
+    const r = receipt({ id_by_customer: "1", invoicenumber: "A-1", counterparty: "X", amount: "7.00" });
+    const book = (id: string, soll: string, haben: string, amount: string, o = {}) =>
+      posting({ id_by_customer: id, receipt_id_by_customer: "1", debit_postingaccount_number: soll, credit_postingaccount_number: haben, amount, tax_key: "9", vat: "19.00", ...o });
+    const run = (p: Array<Record<string, unknown>>) => analyzeReceiptsAndPostings([r], p, ["DUP_POSTING"]).findings;
+    // Ware 9,00 abzüglich Pfand 2,00
+    expect(run([book("1", "4980", "70001", "9.00"), book("2", "70001", "4980", "2.00")])).toEqual([]);
+    // Buchung, Storno, Neubuchung
+    expect(run([book("1", "4980", "70001", "7.00"), book("2", "70001", "4980", "7.00", { tax_key: "23" }), book("3", "4930", "70001", "7.00")])).toEqual([]);
+    // Buchungen zu Zahlungen: credit_type nennt die Seite des Zahlungskontos, die Beträge sind auch bei Abflüssen positiv.
+    const out = { transaction_id_by_customer: "5", credit_type: "H" };
+    const back = { transaction_id_by_customer: "5", credit_type: "S" };
+    expect(run([book("1", "4980", "1200", "9.00", out), book("2", "1200", "4980", "2.00", back)])).toEqual([]);
+    expect(run([book("1", "1200", "8400", "7.00", back), book("2", "8400", "1200", "7.00", out), book("3", "1200", "8400", "7.00", back)])).toEqual([]);
+    // Beleg auf Kreditor gebucht und Zahlung noch einmal auf Aufwand
+    expect(run([book("1", "4980", "70001", "7.00"), book("2", "4980", "1200", "7.00", out)])).toHaveLength(1);
+  });
+
+  it("DUP_POSTING: a free posting on top of the receipt posting shows for inbound and outbound receipts", () => {
+    const book = (id: string, soll: string, haben: string) =>
+      posting({ id_by_customer: id, receipt_id_by_customer: "1", debit_postingaccount_number: soll, credit_postingaccount_number: haben, amount: "119.00", tax_key: "3", vat: "19.00", credit_type: "S" });
+    const run = (type: string, p: Array<Record<string, unknown>>) =>
+      analyzeReceiptsAndPostings([receipt({ type, id_by_customer: "1", invoicenumber: "A-1", counterparty: "X", amount: "119.00" })], p, ["DUP_POSTING"]).findings;
+    expect(run("invoice outbound", [book("1", "10001", "8400"), book("2", "1200", "8400")])).toHaveLength(1);
+    expect(run("invoice inbound", [book("1", "4980", "70001"), book("2", "4980", "1200")])).toHaveLength(1);
+  });
+
   it("DUP_POSTING on an outbound receipt reports Umsatzsteuer", () => {
     const r = receipt({ type: "invoice outbound", list_direction: "outbound", id_by_customer: "2", invoicenumber: "AR-1", counterparty: "Kunde", amount: "119.00" });
     const p = [

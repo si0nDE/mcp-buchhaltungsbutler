@@ -77,6 +77,16 @@ describe("helpers", () => {
     expect([...bookedTransactionIds(postings)]).toEqual([21]);
   });
 
+  it("does not count a receipt as booked when only its payment is booked against a Debitor or Kreditor", () => {
+    const settlement = P({ transaction_id_by_customer: "21", receipts_assigned_ids_by_customer: "12", debit_postingaccount_number: "1200", credit_postingaccount_number: "10001" });
+    const invoice = P({ receipt_id_by_customer: "12", debit_postingaccount_number: "10001", credit_postingaccount_number: "8400" });
+    const euer = P({ transaction_id_by_customer: "22", receipts_assigned_ids_by_customer: "13", debit_postingaccount_number: "1200", credit_postingaccount_number: "8400" });
+    expect([...bookedReceiptIds([settlement])]).toEqual([]);
+    expect([...bookedReceiptIds([settlement, invoice])]).toEqual([12]);
+    expect([...bookedReceiptIds([euer])]).toEqual([13]);
+    expect([...bookedTransactionIds([settlement])]).toEqual([21]);
+  });
+
   it("accountBalance is debit minus credit, in cents", () => {
     const postings = [P({ amount: "0.10", debit_postingaccount_number: "1360" }), P({ amount: "0.20", debit_postingaccount_number: "1360" }), P({ amount: "0.30", credit_postingaccount_number: "1360", debit_postingaccount_number: "1200" })];
     expect(accountBalance(postings, 1360)).toBe(0);

@@ -59,7 +59,7 @@ describe("booking guide data", () => {
       /^(add|create|list|manage|get|confirm|cancel|upload|assign|unassign|delete|update|set|generate|check|resize|read|form|triple)_/.test(m)
     );
     // Parameter, keine Tools (Namen beginnen wie ein Tool)
-    const parameters = new Set(["confirm_creates_first_invoice"]);
+    const parameters = new Set(["confirm_creates_first_invoice", "confirm_empty_month"]);
     for (const t of toolLike.filter((m) => !parameters.has(m))) expect(connector.has(t) || browser.has(t), `${t} is not a known tool`).toBe(true);
     expect(toolLike).toContain("cancel_posting");
   });

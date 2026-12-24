@@ -83,7 +83,7 @@ Nutzer richtig anleiten kann; per API umsetzbar ist nur ein Teil:
 
 | Artikel | Im Konnektor |
 | --- | --- |
-| Monatsabschluss-Schritte | Tool `check_month_end` (read-only): Duplikatsverdacht, Zahlungen/Belege ohne Buchung, nicht festgeschriebene Buchungen, Saldo Geldtransit/Interimskonto. Banksalden, Plausibilisierung, Festschreiben und USt-VA stehen als `nicht_pruefbar` in der Antwort (kein Endpunkt). |
+| Monatsabschluss-Schritte | Tool `check_month_end` (read-only): Duplikatsverdacht, Zahlungen/Belege ohne Buchung, nicht festgeschriebene Buchungen, Saldo Geldtransit/Interimskonto; `keine_daten`, wenn es im Zeitraum nichts zu prüfen gab. `get_closing_checklist` (read-only) legt das auf die Aufgaben des Abschluss-Cockpits um (54 oder 60) und ergänzt Hinweise zum Klären. Banksalden, Plausibilisierung, Festschreiben und USt-VA stehen als `nicht_pruefbar` in der Antwort (kein Endpunkt). |
 | Erste Schritte | Eintrag `erste_schritte` und Server-Instruktion: Bilanzierer buchen Belege + Ausgleich, EÜR nur Zahlungen; nur Kontenrahmen und Länge der Sachkonten sind später nicht änderbar. |
 | Wechsel zu BHB, Lexware-Export | Eintrag `wechsel_zu_bhb` (Typen A-E, 9000, Reihenfolge Import vor Bank). Import und Bankverbindung nur in der Oberfläche. |
 | Automatisierungsregeln | Eintrag `automatisierungsregeln`. Regeln lassen sich per API weder anlegen noch lesen. Der Code-Tipp ist in der Feldbeschreibung `correspondence` von `create_invoice` verankert. |
