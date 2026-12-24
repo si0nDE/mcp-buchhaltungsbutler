@@ -133,11 +133,13 @@ Gelesen am 09.11.2026: § 19 UStG im Volltext (`gesetze-im-internet.de`), BMF 18
 - Stand im Konnektor: Die Anlagenverwaltung ist UI-only; der Leitfaden (`anlagen`, `anlagen_browser`) erklärt den Weg in der Oberfläche. Die AfA-Methode wählt der Nutzer dort.
 - Folge: Optional ein Satz im Leitfaden-Thema `anlagen`: Für Anschaffungen vom 01.07.2025 bis 31.12.2027 ist die degressive AfA bis 30 % wählbar; ob BHBs Anlagenverwaltung degressiv anbietet, ist nicht geprüft (U).
 
-## 12a. Jahressteuergesetz 2026: beschlossen, nicht verkündet (Stand 30.11.2026)
+## 12a. Jahressteuergesetz 2026: verkündet (BGBl. 2026 I Nr. 408, Stand 24.12.2026)
 
 Gelesen am 30.11.2026: Beschlussempfehlung und Bericht des Finanzausschusses, BT-Drs. 21/9139 vom 11.11.2026 (`dserver.bundestag.de`, Vorabfassung, nicht die lektorierte Fassung), Beschlusstext und Begründung zu den unten genannten Nummern; Beratungsvorgänge des Bundesrats 447/26 und 693/26 (`bundesrat.de`); §§ 14, 16 Abs. 2 und 18 Abs. 3 EStG in der geltenden Fassung (`gesetze-im-internet.de`).
 
-- Verfahrensstand (V): Bundestag hat am 12.11.2026 in der Fassung der Beschlussempfehlung beschlossen. Im Bundesrat als 693/26 am 27.11.2026 dem Finanzausschuss zugewiesen, noch keine Plenarberatung. Das Gesetz ist **nicht verkündet** und damit kein geltendes Recht. Die Paragrafenangaben unten sind die des Beschlusses; die BGBl.-Fundstelle fehlt noch. Nach der Verkündung am BGBl.-Text prüfen und diesen Abschnitt aktualisieren.
+- Verfahrensstand (V, gelesen am 24.12.2026): Bundestag 12.11.2026 in der Fassung der Beschlussempfehlung; der Bundesrat hat am 18.12.2026 zugestimmt ([BR-Drs. 693/26 (Beschluss)](https://dserver.bundestag.de/brd/2026/0693-26B.pdf)); ausgefertigt am 21.12.2026, verkündet am 22.12.2026 als [Jahressteuergesetz 2026, BGBl. 2026 I Nr. 408](https://www.recht.bund.de/bgbl/1/2026/408/VO.html).
+- Am BGBl.-Text gelesen (V, 24.12.2026, Art. 3 und 35 des Gesetzes): § 4 Abs. 5 Satz 1 Nr. 14, § 7g Abs. 1, 4 und 6, § 9 Abs. 5, § 16 Abs. 2 Satz 4 und § 17 Abs. 2 Satz 7 EStG stimmen mit dem unten wiedergegebenen Wortlaut bzw. Inhalt überein. Anwendung nach § 52 EStG: Abs. 6 Satz 14 (Barzahlungen nach dem 09.07.2027), Abs. 16 (§ 7g in allen offenen Fällen), Abs. 25a (§ 16) und Abs. 25b Satz 3 (§ 17, jeweils Veräußerungen nach dem 31.12.2026). Art. 3 tritt am Tag nach der Verkündung in Kraft (Art. 35 Abs. 1), also am 23.12.2026.
+- Nicht geprüft (U): die unter "Weitere Punkte" genannten Vorschriften.
 
 ### Earn-Out: Rückbeziehung auf das Jahr der Veräußerung (§ 16 Abs. 2 Satz 4, § 17 Abs. 2 Satz 7 EStG neu)
 
@@ -153,7 +155,7 @@ Gelesen am 30.11.2026: Beschlussempfehlung und Bericht des Finanzausschusses, BT
 - Inhalt (V, Begründung S. 136): Kein Abzug als Betriebsausgabe oder Werbungskosten, wenn Aufwendungen bar beglichen werden und dabei gegen die Barzahlungsobergrenze von 10 000 € nach Art. 80 Abs. 1 der Verordnung (EU) 2024/1624 verstoßen wird; das gilt auch, wenn die Zahlung in mehreren Vorgängen erfolgt, zwischen denen eine Verbindung zu bestehen scheint.
 - Anwendung (V, § 52 Abs. 6 Satz 14 EStG neu): Barzahlungen, die nach dem 09.07.2027 ausgeführt werden (die EU-Obergrenze gilt ab 10.07.2027).
 - Wortlaut (V, Art. 3 Nr. 2 Buchst. c bb des Beschlusses): neue Nr. 14 in § 4 Abs. 5 Satz 1 EStG: "Aufwendungen entgegen Artikel 80 Absatz 1 der Verordnung (EU) 2024/1624 in der Fassung vom 31. Mai 2024." Die Grenze von 10 000 € steht nicht im EStG, sondern in der Verordnung; deren Text wurde nicht gelesen (U, Betrag laut Begründung).
-- Folge: Hinweis im Leitfaden `zahlung_buchen`. Eine Prüfung in den Buchungstools (Kassenzahlung ab 10 000 € auf Aufwand) ist möglich, aber erst nach Verkündung und vor Juli 2027 sinnvoll; BHB kennzeichnet Kassenkonten in der API nicht verlässlich (nicht geprüft, U).
+- Folge: Hinweis im Leitfaden `zahlung_buchen`. Eine Prüfung in den Buchungstools (Kassenzahlung ab 10 000 € auf Aufwand) ist möglich, aber vor Juli 2027 zu entscheiden; BHB kennzeichnet Kassenkonten in der API nicht verlässlich (nicht geprüft, U).
 
 ### Investitionsabzugsbetrag für EU/EWR-Betriebsstätten (§ 7g Abs. 1, 4, 6 EStG neu)
 
@@ -185,7 +187,7 @@ Die Live-Spezifikation (`app.buchhaltungsbutler.de/docs/api/v1.de.json`, abgeruf
 | API-Spezifikation: 3 neue Endpunkte (`/settings/delete/*`) | lokale Kopie veraltet | niedrig |
 | Aufbewahrung, UStVA-Schwellen, degressive AfA | optionale Hinweise | niedrig |
 | ESt-Tarif 2026, Soli, GewSt-Messzahl/Freibetrag, § 35 Faktor 4 | stimmen | keine |
-| JStG 2026 (12a): Earn-Out ab Veräußerungen 2027 im Veräußerungsjahr, Barzahlungs-Abzugsverbot ab 10.07.2027, IAB EU/EWR | beschlossen, nicht verkündet; Leitfaden nannte nur Zuflussbesteuerung | mittel, nach Verkündung am BGBl. prüfen |
+| JStG 2026 (12a): Earn-Out ab Veräußerungen 2027 im Veräußerungsjahr, Barzahlungs-Abzugsverbot ab 10.07.2027, IAB EU/EWR | verkündet (BGBl. 2026 I Nr. 408), im Leitfaden vermerkt; Wortlaut am BGBl.-Text abgeglichen | mittel |
 
 ## Umsetzungsstand 09.11.2026
 
@@ -214,4 +216,4 @@ Umgesetzt, nur Texte, keine Rechenlogik (das Gesetz ist nicht verkündet):
 - Leitfaden `iab`: EU/EWR-Betriebsstätten. Leitfaden `zahlung_buchen`: Barzahlungs-Abzugsverbot ab 10.07.2027.
 - Vermerk `docs/rechtsgrundlagen-geschaeftsveraeusserung-earn-out.md`, Abschnitt 3.2a.
 
-Offen: nach Verkündung Fundstelle und Wortlaut am BGBl. prüfen, "beschlossen" in den Texten durch die Fundstelle ersetzen; Hausregel für `get_tax_position` mit Veräußerungsdatum; optional Warnung bei Kassenzahlungen ab 10 000 € auf Aufwandskonten (vor Juli 2027).
+Stand 24.12.2026: Fundstelle nachgetragen, Wortlaut am BGBl.-Text abgeglichen. Offen: Hausregel für `get_tax_position` mit Veräußerungsdatum; optional Warnung bei Kassenzahlungen ab 10 000 € auf Aufwandskonten (vor Juli 2027).

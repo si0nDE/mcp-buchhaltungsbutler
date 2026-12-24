@@ -278,7 +278,7 @@ export const SERVER_INSTRUCTIONS = [
     "goes to a continuing Unternehmer) is not steuerbar (0_none on 8829/8837, invoice without VAT, no USt-VA field). Handing over just the " +
     "customer base against a Sockelbetrag/Earn-Out-Provision with the seller's cooperation is a taxable service at 19 % (19_vat, Kz 81). " +
     "Earn-Out payments for a sale up to 31.12.2026 are income tax at Zufluss without §§ 16, 34 EStG; for a sale from 2027 the JStG 2026 " +
-    "passed by the Bundestag (not yet promulgated, status 30.11.2026) assigns them to the year of the sale (§ 16 Abs. 2 Satz 4 EStG new). " +
+    "(promulgated 22.12.2026, BGBl. 2026 I Nr. 408) assigns them to the year of the sale (§ 16 Abs. 2 Satz 4 EStG new). " +
     "Payments for a taxable service stay current income at Zufluss (get_booking_guide geschaeftsveraeusserung; " +
     "the booking tools, create_invoice and list_transactions ask back in both directions).",
   "- Before booking a payment: get_booking_guide zahlung_buchen. BHB has no booking flag on transactions; get_transaction and " +
