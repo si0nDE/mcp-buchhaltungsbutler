@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Neu: Der Leitfaden `ist_versteuerer_debitoren`, `check_month_end`, die Cockpit-Checkliste (C1–C7) und `preview_vat_impact` weisen darauf hin, dass bei einer ungebuchten Ausgangsrechnung mit gebuchter Zahlung der Erlös fehlt, die Umsatzsteuer aber schon aus der Zahlung gerechnet sein kann.
 - Fix: Ein Beleg galt in `check_month_end` und `get_closing_checklist` als gebucht, sobald nur seine Zahlung gegen Debitor oder Kreditor gebucht war. Er steht jetzt unter den Belegen ohne Buchung, bis die Rechnung selbst gebucht ist.
 - Fix: `DUP_POSTING` (`audit_vat_period`, X5/B5 im Cockpit) rechnet Soll und Haben gegeneinander auf. Pfand, Storno und Neubuchung lösen keinen Fehlalarm mehr aus.
 - Neu: `get_closing_checklist` kennt jetzt beide Fassungen des Abschluss-Cockpits. Mit Debitoren/Kreditoren sind es 12 Abschnitte und 60 Aufgaben (gelesen am 24.12.2026 an einem Testkonto), ohne sie wie bisher 11 und 54. Gewählt wird nach der Hausregel `debitoren_kreditoren`, abweichend mit `checklist`. Neue Prüfungen, soweit die API sie hergibt: Zahlungen ohne Beleg (A2), überfällige Rechnungen (C6, B7, H0), Salden der Anzahlungs- und Lohnverrechnungskonten (C7, F4), mögliche Doppelbuchungen (X5, B5), direkt gebuchte Vorsteuer (I2-4) und fehlende USt-IdNrn. für die Zusammenfassende Meldung (I2-2). Ihre Befunde stehen in `zu_klaeren` und sperren das Festschreiben nicht. Ein Lauf an echten Kontodaten hat Fehlalarme und Lücken gezeigt, die hier schon behoben sind; Lohn, Anzahlungen und EU-Umsätze sind nur mit erfundenen Daten geprüft.
