@@ -274,6 +274,19 @@ describe("Jahressteuergesetz 2026 (verkündet 22.12.2026)", () => {
   });
 });
 
+// Quellen: docs/rechtsgrundlagen-10-tage-regel.md.
+describe("10-Tage-Regel (§ 11 EStG)", () => {
+  it("zahlung_buchen names the window, the due date requirement and the EÜR limitation", () => {
+    const e = JSON.stringify(findBookingGuide("zahlung_buchen"));
+    expect(e).toMatch(/§ 11 Abs\. 1 Satz 2 und Abs\. 2 Satz 2 EStG/);
+    expect(e).toMatch(/22\.12\. bis 10\.01\./);
+    expect(e).toMatch(/auch fällig geworden/);
+    expect(e).toMatch(/X R 2\/21/);
+    expect(e).toMatch(/X R 44\/16/);
+    expect(e).toMatch(/Für Bilanzierer gilt die Regel nicht/);
+  });
+});
+
 // Rechtsstand laut docs/rechtsgrundlagen-steueraenderungen-2025-2028.md (amtliche Texte gelesen am 09.11.2026).
 describe("Rechtsstand 09.11.2026", () => {
   it("uses the 750 € limit for the Gesamtdifferenz (§ 25a Abs. 4 Satz 2 UStG), not the old 500 €", () => {
