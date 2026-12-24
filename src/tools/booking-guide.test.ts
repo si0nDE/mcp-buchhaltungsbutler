@@ -255,12 +255,13 @@ describe("warnings added for documented BHB limits", () => {
   });
 });
 
-// JStG 2026 laut docs/rechtsgrundlagen-steueraenderungen-2025-2028.md, Abschnitt 12a (BT-Drs. 21/9139, nicht verkündet).
-describe("Jahressteuergesetz 2026 (beschlossen, Stand 30.11.2026)", () => {
-  it("iab names EU/EWR permanent establishments with the procedural status", () => {
+// JStG 2026 laut docs/rechtsgrundlagen-steueraenderungen-2025-2028.md, Abschnitt 12a (BGBl. 2026 I Nr. 408).
+describe("Jahressteuergesetz 2026 (verkündet 22.12.2026)", () => {
+  it("iab names EU/EWR permanent establishments with the BGBl reference", () => {
     const e = JSON.stringify(findBookingGuide("iab"));
     expect(e).toMatch(/Betriebsstätten in EU und EWR/);
-    expect(e).toMatch(/BT-Drs\. 21\/9139; Stand 30\.11\.2026 nicht verkündet/);
+    expect(e).toMatch(/verkündet am 22\.12\.2026, BGBl\. 2026 I Nr\. 408/);
+    expect(e).not.toMatch(/nicht verkündet/);
   });
   it("zahlung_buchen warns about the cash payment deduction ban from 10.07.2027", () => {
     const e = JSON.stringify(findBookingGuide("zahlung_buchen"));
@@ -268,7 +269,21 @@ describe("Jahressteuergesetz 2026 (beschlossen, Stand 30.11.2026)", () => {
     expect(e).toMatch(/\(EU\) 2024\/1624, Art\. 80/);
     expect(e).toMatch(/nach dem 09\.07\.2027/);
     expect(e).toMatch(/§ 4 Abs\. 5 Satz 1 Nr\. 14 EStG neu/);
-    expect(e).toMatch(/nicht verkündet/);
+    expect(e).toMatch(/BGBl\. 2026 I Nr\. 408/);
+    expect(e).not.toMatch(/nicht verkündet/);
+  });
+});
+
+// Quellen: docs/rechtsgrundlagen-10-tage-regel.md.
+describe("10-Tage-Regel (§ 11 EStG)", () => {
+  it("zahlung_buchen names the window, the due date requirement and the EÜR limitation", () => {
+    const e = JSON.stringify(findBookingGuide("zahlung_buchen"));
+    expect(e).toMatch(/§ 11 Abs\. 1 Satz 2 und Abs\. 2 Satz 2 EStG/);
+    expect(e).toMatch(/22\.12\. bis 10\.01\./);
+    expect(e).toMatch(/auch fällig geworden/);
+    expect(e).toMatch(/X R 2\/21/);
+    expect(e).toMatch(/X R 44\/16/);
+    expect(e).toMatch(/Für Bilanzierer gilt die Regel nicht/);
   });
 });
 
