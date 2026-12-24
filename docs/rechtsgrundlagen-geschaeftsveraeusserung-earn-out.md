@@ -197,8 +197,8 @@ der aufschiebenden Bedingung im Veranlagungszeitraum zu berücksichtigen, in dem
 gilt (rückwirkendes Ereignis, Zinslauf erst nach dem Jahr des Bedingungseintritts). Gleiches für Anteile an Kapitalgesellschaften in
 § 17 Abs. 2 Satz 7 EStG. Anwendung erstmals für Veräußerungen nach dem 31.12.2026 (§ 52 Abs. 25a EStG neu). Die Begründung richtet sich
 ausdrücklich gegen BFH IV R 9/21 und nennt als Folge, dass Earn-Outs dann in Freibetrag (§ 16 Abs. 4) und Tarifermäßigung (§ 34)
-einbezogen werden. Verkündet am 22.12.2026 ([BGBl. 2026 I Nr. 408](https://www.recht.bund.de/bgbl/1/2026/408/VO.html)); der Wortlaut oben folgt dem Bundestagsbeschluss und ist noch nicht am
-BGBl.-Text abgeglichen. Einzelheiten und Quellen in
+einbezogen werden. Verkündet am 22.12.2026 ([BGBl. 2026 I Nr. 408](https://www.recht.bund.de/bgbl/1/2026/408/VO.html)); der Wortlaut oben ist am 24.12.2026 am BGBl.-Text
+abgeglichen. Einzelheiten und Quellen in
 `docs/rechtsgrundlagen-steueraenderungen-2025-2028.md`, Abschnitt 12a.
 
 Folgen (A):

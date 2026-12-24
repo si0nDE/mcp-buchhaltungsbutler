@@ -138,7 +138,8 @@ Gelesen am 09.11.2026: § 19 UStG im Volltext (`gesetze-im-internet.de`), BMF 18
 Gelesen am 30.11.2026: Beschlussempfehlung und Bericht des Finanzausschusses, BT-Drs. 21/9139 vom 11.11.2026 (`dserver.bundestag.de`, Vorabfassung, nicht die lektorierte Fassung), Beschlusstext und Begründung zu den unten genannten Nummern; Beratungsvorgänge des Bundesrats 447/26 und 693/26 (`bundesrat.de`); §§ 14, 16 Abs. 2 und 18 Abs. 3 EStG in der geltenden Fassung (`gesetze-im-internet.de`).
 
 - Verfahrensstand (V, gelesen am 24.12.2026): Bundestag 12.11.2026 in der Fassung der Beschlussempfehlung; der Bundesrat hat am 18.12.2026 zugestimmt ([BR-Drs. 693/26 (Beschluss)](https://dserver.bundestag.de/brd/2026/0693-26B.pdf)); ausgefertigt am 21.12.2026, verkündet am 22.12.2026 als [Jahressteuergesetz 2026, BGBl. 2026 I Nr. 408](https://www.recht.bund.de/bgbl/1/2026/408/VO.html).
-- Nicht geprüft (U): Der Regelungstext im BGBl. war nicht lesbar, die Fassung auf `gesetze-im-internet.de` enthielt die Änderung von § 16 noch nicht. Wortlaut, Paragrafen- und Artikelangaben unten sind die des Bundestagsbeschlusses; das Inkrafttreten der einzelnen Artikel ist nicht gelesen. Ersatzweise mit der nichtamtlichen Fassung auf `buzer.de` verglichen (24.12.2026): § 4 Abs. 5 Satz 1 Nr. 14, § 7g und § 16 Abs. 2 Satz 4 stimmen überein, § 16 gilt laut dort ab 23.12.2026. § 17 Abs. 2 Satz 7 und die Anwendungsregeln in § 52 waren dort noch nicht nachgetragen oder nicht lesbar.
+- Am BGBl.-Text gelesen (V, 24.12.2026, Art. 3 und 35 des Gesetzes): § 4 Abs. 5 Satz 1 Nr. 14, § 7g Abs. 1, 4 und 6, § 9 Abs. 5, § 16 Abs. 2 Satz 4 und § 17 Abs. 2 Satz 7 EStG stimmen mit dem unten wiedergegebenen Wortlaut bzw. Inhalt überein. Anwendung nach § 52 EStG: Abs. 6 Satz 14 (Barzahlungen nach dem 09.07.2027), Abs. 16 (§ 7g in allen offenen Fällen), Abs. 25a (§ 16) und Abs. 25b Satz 3 (§ 17, jeweils Veräußerungen nach dem 31.12.2026). Art. 3 tritt am Tag nach der Verkündung in Kraft (Art. 35 Abs. 1), also am 23.12.2026.
+- Nicht geprüft (U): die unter "Weitere Punkte" genannten Vorschriften.
 
 ### Earn-Out: Rückbeziehung auf das Jahr der Veräußerung (§ 16 Abs. 2 Satz 4, § 17 Abs. 2 Satz 7 EStG neu)
 
@@ -186,7 +187,7 @@ Die Live-Spezifikation (`app.buchhaltungsbutler.de/docs/api/v1.de.json`, abgeruf
 | API-Spezifikation: 3 neue Endpunkte (`/settings/delete/*`) | lokale Kopie veraltet | niedrig |
 | Aufbewahrung, UStVA-Schwellen, degressive AfA | optionale Hinweise | niedrig |
 | ESt-Tarif 2026, Soli, GewSt-Messzahl/Freibetrag, § 35 Faktor 4 | stimmen | keine |
-| JStG 2026 (12a): Earn-Out ab Veräußerungen 2027 im Veräußerungsjahr, Barzahlungs-Abzugsverbot ab 10.07.2027, IAB EU/EWR | verkündet (BGBl. 2026 I Nr. 408), im Leitfaden vermerkt; Wortlaut noch nicht am BGBl.-Text abgeglichen | mittel |
+| JStG 2026 (12a): Earn-Out ab Veräußerungen 2027 im Veräußerungsjahr, Barzahlungs-Abzugsverbot ab 10.07.2027, IAB EU/EWR | verkündet (BGBl. 2026 I Nr. 408), im Leitfaden vermerkt; Wortlaut am BGBl.-Text abgeglichen | mittel |
 
 ## Umsetzungsstand 09.11.2026
 
@@ -215,4 +216,4 @@ Umgesetzt, nur Texte, keine Rechenlogik (das Gesetz ist nicht verkündet):
 - Leitfaden `iab`: EU/EWR-Betriebsstätten. Leitfaden `zahlung_buchen`: Barzahlungs-Abzugsverbot ab 10.07.2027.
 - Vermerk `docs/rechtsgrundlagen-geschaeftsveraeusserung-earn-out.md`, Abschnitt 3.2a.
 
-Stand 24.12.2026: Fundstelle in den Texten nachgetragen. Offen: Wortlaut am BGBl.-Text abgleichen; Hausregel für `get_tax_position` mit Veräußerungsdatum; optional Warnung bei Kassenzahlungen ab 10 000 € auf Aufwandskonten (vor Juli 2027).
+Stand 24.12.2026: Fundstelle nachgetragen, Wortlaut am BGBl.-Text abgeglichen. Offen: Hausregel für `get_tax_position` mit Veräußerungsdatum; optional Warnung bei Kassenzahlungen ab 10 000 € auf Aufwandskonten (vor Juli 2027).

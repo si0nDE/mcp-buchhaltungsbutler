@@ -46,7 +46,7 @@ describe("Leitfaden-Thema geschaeftsveraeusserung", () => {
     expect(e).toMatch(/Veräußerung bis 31\.12\.2026: erst bei Zufluss/);
     expect(e).toMatch(/Veräußerung ab 01\.01\.2027/);
     expect(e).toMatch(/§ 16 Abs\. 2 Satz 4 EStG/);
-    expect(e).toMatch(/BT-Drs\. 21\/9139/);
+    expect(e).toMatch(/am BGBl\.-Text gelesen/);
     expect(e).toMatch(/BGBl\. 2026 I Nr\. 408/);
     expect(e).not.toMatch(/nicht verkündet|Verkündung stehen aus/);
     expect(e).toMatch(/§ 18 Abs\. 3/);
