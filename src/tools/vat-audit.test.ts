@@ -42,11 +42,13 @@ describe("analyzeReceiptsAndPostings", () => {
     expect(run([book("1", "4980", "70001", "9.00"), book("2", "70001", "4980", "2.00")])).toEqual([]);
     // Buchung, Storno, Neubuchung
     expect(run([book("1", "4980", "70001", "7.00"), book("2", "70001", "4980", "7.00", { tax_key: "23" }), book("3", "4930", "70001", "7.00")])).toEqual([]);
-    // EÜR: Buchungen zu Zahlungen, Abfluss negativ
-    const tx = { transaction_id_by_customer: "5" };
-    expect(run([book("1", "4980", "1200", "-9.00", tx), book("2", "1200", "4980", "2.00", tx)])).toEqual([]);
+    // Buchungen zu Zahlungen: credit_type nennt die Seite des Zahlungskontos, die Beträge sind auch bei Abflüssen positiv.
+    const out = { transaction_id_by_customer: "5", credit_type: "H" };
+    const back = { transaction_id_by_customer: "5", credit_type: "S" };
+    expect(run([book("1", "4980", "1200", "9.00", out), book("2", "1200", "4980", "2.00", back)])).toEqual([]);
+    expect(run([book("1", "1200", "8400", "7.00", back), book("2", "8400", "1200", "7.00", out), book("3", "1200", "8400", "7.00", back)])).toEqual([]);
     // Beleg auf Kreditor gebucht und Zahlung noch einmal auf Aufwand
-    expect(run([book("1", "4980", "70001", "7.00"), book("2", "4980", "1200", "-7.00", tx)])).toHaveLength(1);
+    expect(run([book("1", "4980", "70001", "7.00"), book("2", "4980", "1200", "7.00", out)])).toHaveLength(1);
   });
 
   it("DUP_POSTING on an outbound receipt reports Umsatzsteuer", () => {

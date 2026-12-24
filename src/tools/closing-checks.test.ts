@@ -5,6 +5,7 @@ import {
   euVatIdLooksValid,
   overdueReceipts,
   partlyPaidReceipts,
+  receiptsOnPersonalAccounts,
   paymentsWithoutReceipt,
   payrollBalances,
   runClosingChecks,
@@ -96,10 +97,13 @@ describe("overdueReceipts (C6, B7, H0)", () => {
     ];
     const partly = partlyPaidReceipts(all, []);
     expect(partly.map((r) => r.id_by_customer)).toEqual(["1", "2"]);
-    const r = overdueReceipts([], TO, partly);
+    const booked = receiptsOnPersonalAccounts([P(1, 10001, 8400, "100.00", { receipt_id_by_customer: "1" }), P(2, 10001, 8400, "100.00", { receipt_id_by_customer: "2" })]);
+    const r = overdueReceipts([], TO, partly, booked);
     expect(r.status).toBe("auffaellig");
-    expect(r.detail).toMatchObject({ teilbezahlt: 1, ueberfaellig: { anzahl: 1, summe: 60 }, kleine_reste: { anzahl: 1 } });
-    expect(overdueReceipts([], TO, partly.slice(1)).status).toBe("offen");
+    expect(r.detail).toMatchObject({ teilbezahlt: 1, ueberfaellig: { anzahl: 1, summe: 60 }, reste_zu_pruefen: { anzahl: 1 } });
+    expect(overdueReceipts([], TO, partly.slice(1), booked).status).toBe("offen");
+    // Ohne Personenkonto kann der Rest mit einer Gutschrift verrechnet sein: listen, aber nicht als überfällig werten.
+    expect(overdueReceipts([], TO, partly)).toMatchObject({ status: "offen", detail: { teilbezahlt: 0, reste_zu_pruefen: { anzahl: 2 } } });
     expect(partlyPaidReceipts(all, [all[0]]).map((r) => r.id_by_customer)).toEqual(["2"]);
   });
 

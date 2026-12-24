@@ -1,5 +1,6 @@
 import type { BBClient } from "../bb-client/client.js";
 import { openReceiptRows, type OpenReceipt } from "./liquidity.js";
+import { PERSONENKONTO_MIN } from "./bhb-systematik.js";
 import { accountBalance, cents, readAll, type MonthEndResult } from "./month-end.js";
 import { UST_VA_ACCOUNTS } from "./ustva-mapping.js";
 import { analyzeReceiptsAndPostings } from "./vat-audit.js";
@@ -122,26 +123,31 @@ const restOf = (r: Row): Row => {
   return amount > 0 && paid < amount ? { ...r, amount: (amount - paid) / 100 } : r;
 };
 
-export function overdueReceipts(unpaid: Row[], asOf: string, partlyPaid: Row[] = []): CheckOutcome {
-  const small = partlyPaid.filter((r) => cents(restOf(r).amount) <= cents(r.amount) * KLEINER_REST);
-  const partly = partlyPaid.filter((r) => !small.includes(r));
+// Belege, die auf einem Debitor oder Kreditor gebucht sind: Nur dort zeigt ein Rest sicher einen offenen Posten.
+export function receiptsOnPersonalAccounts(postings: Row[]): Set<string> {
+  return new Set(postings.filter((p) => debit(p) >= PERSONENKONTO_MIN || credit(p) >= PERSONENKONTO_MIN).flatMap(receiptIds));
+}
+
+export function overdueReceipts(unpaid: Row[], asOf: string, partlyPaid: Row[] = [], onPersonal: Set<string> = new Set()): CheckOutcome {
+  const unclear = partlyPaid.filter((r) => cents(restOf(r).amount) <= cents(r.amount) * KLEINER_REST || !onPersonal.has(str(r.id_by_customer)));
+  const partly = partlyPaid.filter((r) => !unclear.includes(r));
   const open = openReceiptRows([...unpaid, ...partly].map(restOf), asOf).filter((r) => r.betrag > 0);
-  const smallRests = openReceiptRows(small.map(restOf), asOf).filter((r) => r.betrag > 0);
+  const unclearRests = openReceiptRows(unclear.map(restOf), asOf).filter((r) => r.betrag > 0);
   // Ein Platzhalter wie 0000-00-00 ist keine Fälligkeit, sonst wäre der Beleg seit zweitausend Jahren überfällig.
   const hasDue = (r: OpenReceipt) => r.faellig !== null && r.faellig >= "1990" && r.tage_ueberfaellig !== null;
   const overdue = open.filter((r) => hasDue(r) && r.tage_ueberfaellig! > 0);
   const noDue = open.filter((r) => !hasDue(r));
   const sum = (rows: OpenReceipt[]) => rows.reduce((s, r) => s + cents(r.betrag), 0) / 100;
   return {
-    status: overdue.length > 0 ? "auffaellig" : noDue.length > 0 || smallRests.length > 0 ? "offen" : "geprueft_ok",
+    status: overdue.length > 0 ? "auffaellig" : noDue.length > 0 || unclearRests.length > 0 ? "offen" : "geprueft_ok",
     detail: {
       offen: open.length,
       summe_offen: sum(open),
       ueberfaellig: { ...list(overdue), summe: sum(overdue) },
       ohne_faelligkeit: list(noDue),
       teilbezahlt: partly.filter((r) => cents(r.amount) > 0).length,
-      kleine_reste: list(smallRests),
-      hinweis: `Belege mit Belegdatum bis ${asOf}, die heute noch ganz oder teilweise unbezahlt sind (betrag = offener Rest); Fälligkeit gemessen am ${asOf}. Seither bezahlte Belege fehlen hier. Kleine Reste bis 5 % sind oft Skonto oder Gebühren und getrennt gelistet. Gutschriften sind nicht enthalten.`,
+      reste_zu_pruefen: list(unclearRests),
+      hinweis: `Belege mit Belegdatum bis ${asOf}, die heute noch ganz oder teilweise unbezahlt sind (betrag = offener Rest); Fälligkeit gemessen am ${asOf}. Seither bezahlte Belege fehlen hier. reste_zu_pruefen: Reste bis 5 % (oft Skonto oder Gebühren) und Reste ohne Buchung auf Debitor oder Kreditor im gelesenen Zeitraum (z. B. mit einer Gutschrift verrechnet). Gutschriften sind nicht enthalten.`,
     },
   };
 }
@@ -278,8 +284,9 @@ export async function runClosingChecks(
     if (outbound.truncated) truncated.push("Unbezahlte Ausgangsrechnungen");
     if (allIn.truncated) truncated.push("Teilbezahlte Eingangsbelege");
     if (allOut.truncated) truncated.push("Teilbezahlte Ausgangsrechnungen");
-    results.set("ueberfaellig_eingang", overdueReceipts(inbound.rows, asOf, partlyPaidReceipts(allIn.rows, inbound.rows)));
-    results.set("ueberfaellig_ausgang", overdueReceipts(outbound.rows, asOf, partlyPaidReceipts(allOut.rows, outbound.rows)));
+    const onPersonal = receiptsOnPersonalAccounts(raw.buchungen_ab_jahresanfang);
+    results.set("ueberfaellig_eingang", overdueReceipts(inbound.rows, asOf, partlyPaidReceipts(allIn.rows, inbound.rows), onPersonal));
+    results.set("ueberfaellig_ausgang", overdueReceipts(outbound.rows, asOf, partlyPaidReceipts(allOut.rows, outbound.rows), onPersonal));
   }
 
   const relevant = zmPostings(raw, args.date_from, args.date_to);

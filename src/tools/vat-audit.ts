@@ -50,13 +50,14 @@ function postingReceiptIds(p: Row): string[] {
 const taxEffective = (p: Row) => str(p.tax_key) !== "" && str(p.tax_key) !== "0";
 
 // Richtung einer steuerwirksamen Buchung: 1 = Gegenkonto (Personen- oder Zahlungskonto) im Haben, -1 = im Soll. So heben sich
-// Pfand, Storno und Rückbuchung am selben Beleg gegen die ursprüngliche Buchung auf. Bei Buchungen zu Zahlungen zeigt das
-// Vorzeichen des Betrags die Seite des Zahlungskontos (Abfluss negativ = Haben). Nicht erkennbar: 1, also wie eine weitere Buchung.
+// Pfand, Storno und Rückbuchung am selben Beleg gegen die ursprüngliche Buchung auf. Bei Buchungen zu Zahlungen zeigt
+// credit_type die Seite des Zahlungskontos (S = Soll, H = Haben; am 24.12.2026 an allen Zahlungsbuchungen eines Kontos bestätigt). Das
+// Vorzeichen des Betrags taugt dafür nicht: Auch Abflüsse sind oft positiv. Nicht erkennbar: 1, also wie eine weitere Buchung.
 function direction(p: Row): 1 | -1 {
   const debitPersonal = num(p.debit_postingaccount_number) >= PERSONENKONTO_MIN;
   const creditPersonal = num(p.credit_postingaccount_number) >= PERSONENKONTO_MIN;
   if (debitPersonal !== creditPersonal) return debitPersonal ? -1 : 1;
-  if (str(p.transaction_id_by_customer) !== "" && num(p.amount) > 0) return -1;
+  if (str(p.transaction_id_by_customer) !== "" && str(p.credit_type) === "S") return -1;
   return 1;
 }
 
