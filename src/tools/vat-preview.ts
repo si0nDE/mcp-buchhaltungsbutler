@@ -132,6 +132,7 @@ export function createVatPreviewTools(client: BBClient): [ToolDef] {
           "Nicht die ELSTER-Zahl: USt-VA-Entwurf in der BHB-Oberfläche gegenprüfen; elster_estimate rundet wie ELSTER.",
           "§ 13b: Umsatzsteuer und Vorsteuer heben sich in der Zahllast auf. Kennziffern: 19_both_506 = Kz 46/47, 19_both_511 = Kz 84/85 (Vorsteuer beider Kz 67, verifiziert).",
           "Bei Ist-Versteuerung zählt der Zahlungszeitpunkt. Die Kontenblätter zeigen, was BHB für den Zeitraum auswertet; die Besteuerungsart, die für den Zeitraum galt, darf nicht nachträglich gewechselt worden sein.",
+          "Ausgangsrechnung nicht gebucht, Zahlung aber gegen den Debitor: Bei Ist-Versteuerung kann die Umsatzsteuer hier schon enthalten sein, BHB rechnet sie aus der Zahlung (get_booking_guide ist_versteuerer_debitoren). Fehlenden Erlös deshalb nicht mit fehlender Umsatzsteuer gleichsetzen.",
           "Steuerkonten aus Buchungen mit abweichendem Leistungsdatum fallen je nach base in andere Perioden: base: \"date\" zum Vergleich.",
         ],
       });

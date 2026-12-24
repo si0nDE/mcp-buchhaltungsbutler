@@ -243,7 +243,9 @@ export const SERVER_INSTRUCTIONS = [
     "invoice and payment amount - Skonto, payment-provider fees or Sammelzahlung make it wrong; ignore it then.",
   "- Ist/Soll-Versteuerung is calculated at evaluation time, not booked. Switching changes past evaluations too " +
     "(UStVA, Kontenblätter): always evaluate a period with the Besteuerungsart that applied to it. Soll needs " +
-    "Debitoren/Kreditoren.",
+    "Debitoren/Kreditoren. An outbound invoice that is not booked while its payment is booked against the Debitor lacks the Erlös, but " +
+    "under Ist its USt can already be counted from the payment: never claim missing USt without reading preview_vat_impact " +
+    "(get_booking_guide ist_versteuerer_debitoren).",
   "- Abweichendes Leistungsdatum (date_delivery) must not be after the receipt date and only counts for receipts booked " +
     "on Debitor/Kreditor.",
   "- vat is a code (see add_*_postings), not a percentage. Foreign VAT -> 0_none; i.g.E. only for goods; code §13b: " +

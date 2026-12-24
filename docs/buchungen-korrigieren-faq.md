@@ -65,6 +65,20 @@ das Konto 1776 exakt mit den im Quartal vereinnahmten Entgelten überein. Ein `d
 einem anderen Quartal ist dann kein Fehler. Deshalb nicht jede Rechnung einzeln gegen die Zahlungen prüfen, sondern die
 Kontensummen (`preview_vat_impact`, `elster_estimate`) gegen den USt-VA-Entwurf in der Oberfläche vergleichen.
 
+### Zahlung gebucht, Ausgangsrechnung nicht
+
+Ist nur die Zahlung gegen den Debitor gebucht und die Rechnung selbst nicht, fehlt der Erlös. Daraus folgt nicht, dass auch die
+Umsatzsteuer fehlt.
+
+- **Dokumentiert** (BHB-Artikel 11279492940061): Bei Ist-Versteuerung rechnet BHB die fällige Steuer bei der Auswertung aus der Zahlung
+  gegen das Debitorenkonto, ohne zugewiesenen Beleg zum Standard-Steuersatz, mit debitorisch gebuchtem Beleg zu dessen Sätzen. Für
+  einen zugewiesenen, aber ungebuchten Beleg nennt der Artikel nichts.
+- **Beobachtet** (24.12.2026, zwei Rechnungen eines Kontos, Rechnung und Zahlung im selben Quartal): Der Quartalssaldo von 1776 in
+  `preview_vat_impact` war vor und nach der Nachbuchung gleich. Nach der Nachbuchung steht die Steuer am Rechnungsdatum auf 1766 und wird
+  am Zahlungsdatum auf 1776 umgebucht. Dass das Konto auf Ist-Versteuerung steht, ist daraus erschlossen.
+- **Abgeleitet, nicht geprüft:** Weicht der Steuersatz der Rechnung vom Standard ab, kann die Steuer bis zur Nachbuchung falsch sein.
+  Bei Soll-Versteuerung kommt sie aus der Rechnungsbuchung und dürfte ohne sie fehlen.
+
 ## Nicht live verifiziert
 
 Das Verhalten von `/postings/cancel` bei einzelnen Splits einer Zahlung/eines Belegs und das Datum der Gegenbuchung sind

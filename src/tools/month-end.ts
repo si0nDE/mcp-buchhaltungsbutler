@@ -262,7 +262,7 @@ export async function collectMonthEnd(
       ? { details: cap(openReceipts).map(summarize) }
       : {}),
     hinweis:
-      "Bilanzierer: ungebuchte Eingangsrechnungen kreditorisch als offene Posten einbuchen. EÜR-Rechner buchen nur Zahlungen; dort ist ein unbezahlter Beleg ohne Buchung normal. Ist nur die Zahlung gegen Debitor oder Kreditor gebucht, fehlt die Buchung der Rechnung und der Beleg steht hier.",
+      "Bilanzierer: ungebuchte Eingangsrechnungen kreditorisch als offene Posten einbuchen. EÜR-Rechner buchen nur Zahlungen; dort ist ein unbezahlter Beleg ohne Buchung normal. Ist nur die Zahlung gegen Debitor oder Kreditor gebucht, fehlt die Buchung der Rechnung und der Beleg steht hier. Bei Ausgangsrechnungen fehlt dann der Erlös, die Umsatzsteuer aber nicht unbedingt: erst preview_vat_impact lesen (get_booking_guide ist_versteuerer_debitoren).",
   });
 
   const unfixed = postings.rows.filter((p) => String(p.fixed ?? "0") === "0").length;
